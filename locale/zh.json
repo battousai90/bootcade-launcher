@@ -2231,5 +2231,8 @@
   "Not loaded": "未加载",
   "Not loaded : its DAT files list the same games twice.": "未加载：其 DAT 文件重复列出了相同的游戏。",
   "These DATs are the same DAT: %1. The DAT group \"%2\" was not loaded.": "这些 DAT 是同一个 DAT：%1。DAT 分组“%2”未加载。",
-  "right content in another folder": "内容正确，但在另一个文件夹中"
+  "right content in another folder": "内容正确，但在另一个文件夹中",
+  "done : inside %1, already received": "完成：包含在 %1 中，已接收",
+  "%1 is inside %2, already received from %3.": "%1 包含在 %2 中，已从 %3 接收。",
+  "Downloaded %1 from %2 (inside %3, its parent's archive).": "已从 %2 下载 %1（包含在其父游戏的压缩包 %3 中）。"
 }

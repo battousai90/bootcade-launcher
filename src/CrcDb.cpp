@@ -126,6 +126,7 @@ bool Db::load(const std::string& file, std::string* error) {
             std::sort(e.crcs.begin(), e.crcs.end());
             if (it->contains("z") && (*it)["z"].is_number_unsigned()) e.bytes = (*it)["z"].get<unsigned long long>();
             e.date = it->value("d", std::string());
+            e.parent = it->value("p", std::string());
             m_entries.emplace(it.key(), std::move(e));
         }
         if (j.contains("chds") && j["chds"].is_object())
@@ -199,6 +200,18 @@ std::string Db::url_for(const std::string& key) const {
     auto u = m_urls.find(prefix);
     if (u == m_urls.end()) return {};
     return fill(u->second, {{"{name}", name}});
+}
+
+std::string Db::parent_of(const std::string& key) const {
+    auto it = m_entries.find(key);
+    return it == m_entries.end() ? std::string() : it->second.parent;
+}
+
+std::string Db::file_key(const std::string& key) const {
+    const std::string parent = parent_of(key);
+    if (parent.empty()) return key;
+    const size_t slash = key.rfind('/');
+    return slash == std::string::npos ? parent : key.substr(0, slash + 1) + parent;
 }
 
 std::vector<std::pair<std::string, std::string>> Db::chd_files(const std::string& name) const {
