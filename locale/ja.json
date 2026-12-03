@@ -2231,5 +2231,8 @@
   "Not loaded": "未読み込み",
   "Not loaded : its DAT files list the same games twice.": "未読み込み: DAT ファイルが同じゲームを二重に記載しています。",
   "These DATs are the same DAT: %1. The DAT group \"%2\" was not loaded.": "これらの DAT は同じ DAT です: %1。DAT グループ「%2」は読み込まれませんでした。",
-  "right content in another folder": "正しい内容が別のフォルダーにあります"
+  "right content in another folder": "正しい内容が別のフォルダーにあります",
+  "done : inside %1, already received": "完了：%1 に含まれており、受信済み",
+  "%1 is inside %2, already received from %3.": "%1 は %2 に含まれており、%3 から受信済みです。",
+  "Downloaded %1 from %2 (inside %3, its parent's archive).": "%2 から %1 をダウンロードしました（親セットのアーカイブ %3 に含まれています）。"
 }

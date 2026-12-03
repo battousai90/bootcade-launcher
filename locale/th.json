@@ -2231,5 +2231,8 @@
   "Not loaded": "ไม่ได้โหลด",
   "Not loaded : its DAT files list the same games twice.": "ไม่ได้โหลด: ไฟล์ DAT ของกลุ่มนี้แสดงเกมเดียวกันซ้ำสองครั้ง",
   "These DATs are the same DAT: %1. The DAT group \"%2\" was not loaded.": "DAT เหล่านี้เป็น DAT เดียวกัน: %1 กลุ่ม DAT \"%2\" ไม่ได้โหลด",
-  "right content in another folder": "เนื้อหาถูกต้องแต่อยู่ในโฟลเดอร์อื่น"
+  "right content in another folder": "เนื้อหาถูกต้องแต่อยู่ในโฟลเดอร์อื่น",
+  "done : inside %1, already received": "เสร็จสิ้น: อยู่ใน %1 ซึ่งได้รับแล้ว",
+  "%1 is inside %2, already received from %3.": "%1 อยู่ใน %2 ซึ่งได้รับจาก %3 แล้ว",
+  "Downloaded %1 from %2 (inside %3, its parent's archive).": "ดาวน์โหลด %1 จาก %2 แล้ว (อยู่ใน %3 ซึ่งเป็นไฟล์ของเกมหลัก)"
 }

@@ -17,6 +17,8 @@
 // z = taille du fichier du site en octets (d'apres la taille affichee, arrondie) ;
 // « chds » : la taille de ce qu'un CHD fait telecharger (tous les disques du
 // dossier du jeu), que RetroRoms n'affiche pas. Les deux sont facultatifs.
+// p = le parent dont l'archive contient ce jeu (source « merged ») : c, d, z sont
+// alors ceux de l'archive du parent, et c'est elle qui se telecharge. Facultatif.
 //
 // Depuis le 2026-10-27, la base dit aussi OU telecharger, pour que le launcher
 // ne lise plus les pages des sites (qui changent sans prevenir) :
@@ -67,12 +69,17 @@ public:
     bool has(const std::string& key, std::string* date = nullptr) const;
     // L'adresse du fichier d'une cle, ou "".
     std::string url_for(const std::string& key) const;
+    // Le parent dont l'archive contient ce jeu, ou "" : une source « merged » (LolRoms) range les
+    // ROMs d'un clone dans l'archive de son parent, et le clone n'a pas de fichier a lui (champ « p »).
+    std::string parent_of(const std::string& key) const;
+    // La cle du fichier a telecharger pour ce jeu : celle de son parent s'il est range chez lui.
+    std::string file_key(const std::string& key) const;
     // Les disques d'un CHD : (adresse, nom du disque). Vide si le site n'a pas ce CHD.
     std::vector<std::pair<std::string, std::string>> chd_files(const std::string& name) const;
     std::string generated() const { return m_generated; }
 
 private:
-    struct Entry { char basis = 'p'; std::vector<unsigned long> crcs; unsigned long long bytes = 0; std::string date; };   // crcs trie
+    struct Entry { char basis = 'p'; std::vector<unsigned long> crcs; unsigned long long bytes = 0; std::string date; std::string parent; };   // crcs trie
     std::unordered_map<std::string, Entry> m_entries;
     std::unordered_map<std::string, unsigned long long> m_chd_bytes;
     std::unordered_map<std::string, std::vector<std::string>> m_chd_disks;   // jeu -> ses disques .chd

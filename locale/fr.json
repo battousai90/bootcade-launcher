@@ -2231,5 +2231,8 @@
   "Not loaded": "Non chargé",
   "Not loaded : its DAT files list the same games twice.": "Non chargé : ses fichiers DAT listent deux fois les mêmes jeux.",
   "These DATs are the same DAT: %1. The DAT group \"%2\" was not loaded.": "Ces DAT sont le même DAT : %1. Le groupe DAT « %2 » n'a pas été chargé.",
-  "right content in another folder": "bon contenu dans un autre dossier"
+  "right content in another folder": "bon contenu dans un autre dossier",
+  "done : inside %1, already received": "terminé : dans %1, déjà reçu",
+  "%1 is inside %2, already received from %3.": "%1 est dans %2, déjà reçu de %3.",
+  "Downloaded %1 from %2 (inside %3, its parent's archive).": "%1 téléchargé depuis %2 (dans %3, l'archive de son parent)."
 }

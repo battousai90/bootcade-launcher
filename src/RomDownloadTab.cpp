@@ -989,13 +989,26 @@ void RomDownloadTab::worker() {
             res.path = out_dir;
             return res;
         }
+        // Un clone range dans l'archive de son parent : c'est elle qui se telecharge, sous son nom.
         const std::string key = db.key_for(set.emulator, set.system, set.name);
-        const std::string url = key.empty() ? std::string() : db.url_for(key);
+        const std::string fkey = key.empty() ? std::string() : db.file_key(key);
+        const std::string url = fkey.empty() ? std::string() : db.url_for(fkey);
         if (url.empty()) { res.reason = _("not available on this source"); return res; }
         const std::string ext = url.size() > 4 && url.compare(url.size() - 4, 4, ".zip") == 0 ? ".zip" : ".7z";
-        DownloadSources::fetch_file(url, (fs::path(dest) / (set.name + ext)).string(), opt, m_cancel_current, progress, res);
+        const std::string file = fkey.substr(fkey.rfind('/') + 1);
+        DownloadSources::fetch_file(url, (fs::path(dest) / (file + ext)).string(), opt, m_cancel_current, progress, res);
         return res;
     };
+    // L'adresse de l'archive qu'un jeu fait telecharger ("" : pas de base qui le dit).
+    auto routed_url = [&](const CrcDb::Db& db, const Set& set) -> std::string {
+        if (set.is_chd) return {};
+        const std::string key = db.key_for(set.emulator, set.system, set.name);
+        return key.empty() ? std::string() : db.url_for(db.file_key(key));
+    };
+    // Les archives deja recues dans cette file : un parent et ses clones (ou plusieurs clones d'un
+    // meme parent) partagent la meme archive, qui ne se telecharge qu'une fois.
+    struct Received { std::string path; bool via_import = false; std::string parent; int uses = 0; };
+    std::map<std::string, Received> received;
     for (;;) {
         std::shared_ptr<Item> item;
         {
@@ -1017,7 +1030,8 @@ void RomDownloadTab::worker() {
             if (now - last > std::chrono::milliseconds(150)) { last = now; m_worker_event(); }
         };
         DownloadSources::Result r;
-        bool quota_stop = false, wrong = false, via_import = false;
+        bool quota_stop = false, wrong = false, via_import = false, reused = false;
+        std::string shared_url, shared_parent;   // l'archive telechargee pour ce jeu (LolRoms), son parent
 
         // Le quota, avant de demander quoi que ce soit.
         if (src.kind == "bootcade") {
@@ -1054,7 +1068,20 @@ void RomDownloadTab::worker() {
                 }
             } else if (src.kind == "lolroms") {
                 if (const CrcDb::Db* db = routes_for(s, src.kind)) {
-                    r = fetch_routed(*db, s, item->dest, {}, progress);
+                    shared_url = routed_url(*db, s);
+                    shared_parent = db->parent_of(db->key_for(s.emulator, s.system, s.name));
+                    auto got = received.find(shared_url);
+                    std::error_code rec;
+                    if (!shared_url.empty() && got != received.end() && fs::is_regular_file(got->second.path, rec)) {
+                        // Deja recue pour un autre jeu de la file : rien a retelecharger.
+                        r.ok = true;
+                        r.path = got->second.path;
+                        via_import = got->second.via_import;
+                        reused = true;
+                        ++got->second.uses;
+                    } else {
+                        r = fetch_routed(*db, s, item->dest, {}, progress);
+                    }
                 } else {
                     auto res = LolRoms::download(s.emulator, s.system, s.name, s.is_chd, item->dest, m_cancel_current, progress);
                     r.ok = res.ok; r.path = res.path; r.reason = res.reason; r.site_fault = res.site_fault;
@@ -1083,7 +1110,9 @@ void RomDownloadTab::worker() {
             // ne le proposera plus tant que son fichier ne change pas.
             if (r.ok && !item->force && !s.is_chd && src.kind != "bootcade" && !LolRoms::has_all_crcs(r.path, s.crcs)) {
                 std::error_code ec;
-                fs::remove(r.path, ec);
+                // Une archive partagee (celle d'un parent) sert aussi aux autres jeux de la file : elle reste.
+                auto got = received.find(shared_url);
+                if (!reused && (got == received.end() || got->second.uses == 0)) fs::remove(r.path, ec);
                 r.ok = false;
                 r.reason = _("other version than the DAT on this source (CRC differ) : will not be offered again");
                 std::string day;
@@ -1096,7 +1125,7 @@ void RomDownloadTab::worker() {
                 { std::lock_guard<std::mutex> lk(m_qmutex); m_wrong_keys.push_back(src.id + "|" + key_of(s.system, s.name)); }
             }
             // Outbox et bibliotheque attendent des zip : un 7z passe par Import, qui le convertit.
-            if (r.ok && (item->target == "outbox" || item->target == "library")) {
+            if (r.ok && !reused && (item->target == "outbox" || item->target == "library")) {
                 std::error_code ec;
                 if (fs::is_regular_file(r.path, ec) && fs::path(r.path).extension() != ".zip") {
                     const std::string inbox = m_env.inbox ? m_env.inbox() : std::string();
@@ -1111,20 +1140,29 @@ void RomDownloadTab::worker() {
             }
         }
 
+        if (r.ok && !reused && !shared_url.empty()) received[shared_url] = {r.path, via_import, shared_parent, 0};
+        const std::string archive = fs::path(r.path).filename().string();
+
         {
             std::lock_guard<std::mutex> lk(m_qmutex);
             if (r.ok) {
                 item->state = State::Done;
                 item->progress = 1.0;
                 item->path = r.path;
-                item->note = via_import ? _("done : 7z sent to Import, which converts it")
+                item->note = reused ? Glib::ustring::compose(_("done : inside %1, already received"), archive).raw()
+                           : via_import ? _("done : 7z sent to Import, which converts it")
                            : item->target == "library" ? _("done : in the library")
                            : item->target == "outbox" ? _("done : in the outbox") : _("done");
                 std::error_code ec;
                 if (fs::is_regular_file(r.path, ec) && (via_import || item->target == "inbox")) m_received.push_back(r.path);
                 if (item->target == "library" && !via_import) m_to_library.push_back(s.emulator);
                 if (item->target == "outbox" && !via_import) m_outbox_got = true;
-                m_log_lines.push_back(Glib::ustring::compose(_("Downloaded %1 from %2."), s.name, src.name).raw());
+                if (reused)
+                    m_log_lines.push_back(Glib::ustring::compose(_("%1 is inside %2, already received from %3."), s.name, archive, src.name).raw());
+                else if (!shared_parent.empty())
+                    m_log_lines.push_back(Glib::ustring::compose(_("Downloaded %1 from %2 (inside %3, its parent's archive)."), s.name, src.name, archive).raw());
+                else
+                    m_log_lines.push_back(Glib::ustring::compose(_("Downloaded %1 from %2."), s.name, src.name).raw());
             } else if (m_cancel_current && !quota_stop) {
                 item->state = State::Cancelled;
                 item->note = _("cancelled");
@@ -1142,7 +1180,7 @@ void RomDownloadTab::worker() {
                     }
         }
         // Ce que le site a envoye compte a son quota, meme refuse ensuite.
-        if (r.ok || r.transferred || wrong) DownloadSources::record_download(src.id);
+        if (!reused && (r.ok || r.transferred || wrong)) DownloadSources::record_download(src.id);
         m_worker_event();
     }
     m_running = false;
@@ -1170,8 +1208,9 @@ void RomDownloadTab::on_worker_event() {
         const std::string inbox = m_env.inbox ? m_env.inbox() : std::string();
         std::vector<std::string> to_import;
         std::error_code ec;
+        std::set<std::string> seen;   // une archive partagee par plusieurs jeux ne s'importe qu'une fois
         for (const auto& p : received)
-            if (!inbox.empty() && fs::equivalent(fs::path(p).parent_path(), inbox, ec)) to_import.push_back(p);
+            if (!inbox.empty() && seen.insert(p).second && fs::equivalent(fs::path(p).parent_path(), inbox, ec)) to_import.push_back(p);
         if (!to_import.empty()) m_sig_import.emit(to_import);
         // Les jeux recus dans une autre version ne sont plus proposes.
         std::vector<std::string> wrong;
