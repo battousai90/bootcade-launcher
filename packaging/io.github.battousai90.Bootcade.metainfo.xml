@@ -60,6 +60,11 @@
 
 
   <releases>
+    <release version="2.1.6" date="2026-12-30">
+      <description>
+        <p>Add FinalBurn Neo samples and automatic CHD folder setup</p>
+      </description>
+    </release>
     <release version="2.1.5" date="2026-12-03">
       <description>
         <p>Download clones from their parent&#x27;s archive once per queue</p>
