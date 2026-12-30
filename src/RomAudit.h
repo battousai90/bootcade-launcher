@@ -114,6 +114,12 @@ struct GameEntry {
     // verdict du set (conforme ou non au DAT) : il dit seulement pourquoi un
     // set correct ne demarre pas.
     std::string missing_dependency;
+    // Its samples (the DAT's <sample name=.../>), in samples/<sample_set>.zip :
+    // part of the set. One absent makes `status` "incomplete" ; `zip_status`
+    // keeps the zip's own verdict, what Fix acts on. Empty set : no sample.
+    std::string sample_set;
+    std::vector<std::string> samples, samples_missing;
+    std::string samples_archive;      // the samples zip that answered, if any
 };
 
 // A BIOS set that is not available, and how many sets depend on it: in a

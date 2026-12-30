@@ -22,7 +22,7 @@ cmake_minimum_required(VERSION 3.16)
 #
 # Packaging (CPack, plus bas) l'utilise tel quel : un nom de paquet veut un
 # numero de release propre, jamais une empreinte de commit.
-project(bootcade VERSION 2.1.5 LANGUAGES CXX)
+project(bootcade VERSION 2.1.6 LANGUAGES CXX)
 
 # --- Ce que le binaire annonce -------------------------------------------
 #
@@ -201,6 +201,7 @@ add_executable(bootcade
     src/RomRebuild.cpp
     src/RomAudit.cpp
     src/RomResolve.cpp
+    src/SampleFiles.cpp
     src/DatLayout.cpp
     src/RomManifest.cpp
     src/TorrentZip.cpp

@@ -83,6 +83,8 @@ bool Db::load(const std::string& file, std::string* error) {
     m_systems.clear();
     m_urls.clear();
     m_chd_url.clear();
+    m_samples.clear();
+    m_sample_url.clear();
     m_loaded = false;
     const std::string local = cache_path(file);
 
@@ -145,6 +147,15 @@ bool Db::load(const std::string& file, std::string* error) {
             for (auto u = j["urls"].begin(); u != j["urls"].end(); ++u)
                 if (u->is_string()) m_urls[u.key()] = u->get<std::string>();
         m_chd_url = j.value("chd_url", std::string());
+        if (j.contains("fbneo_samples") && j["fbneo_samples"].is_object())
+            for (auto it = j["fbneo_samples"].begin(); it != j["fbneo_samples"].end(); ++it) {
+                if (!it->is_object() || !(*it)["f"].is_string()) continue;
+                Sample sp;
+                sp.file = (*it)["f"].get<std::string>();
+                if (it->contains("z") && (*it)["z"].is_number_unsigned()) sp.bytes = (*it)["z"].get<unsigned long long>();
+                m_samples[it.key()] = sp;
+            }
+        m_sample_url = j.value("fbneo_sample_url", std::string());
     } catch (const std::exception& ex) {
         if (error) *error = std::string("crcdb : ") + ex.what();
         return false;
@@ -212,6 +223,17 @@ std::string Db::file_key(const std::string& key) const {
     if (parent.empty()) return key;
     const size_t slash = key.rfind('/');
     return slash == std::string::npos ? parent : key.substr(0, slash + 1) + parent;
+}
+
+std::pair<std::string, std::string> Db::sample_file(const std::string& set) const {
+    auto it = m_samples.find(set);
+    if (it == m_samples.end() || m_sample_url.empty()) return {};
+    return {fill(m_sample_url, {{"{file}", it->second.file}}), it->second.file};
+}
+
+unsigned long long Db::sample_bytes(const std::string& set) const {
+    auto it = m_samples.find(set);
+    return it == m_samples.end() ? 0 : it->second.bytes;
 }
 
 std::vector<std::pair<std::string, std::string>> Db::chd_files(const std::string& name) const {

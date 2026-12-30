@@ -25,6 +25,9 @@
 //   "systems": { "<emulateur>": { "<systeme du DAT>" | "*": "<prefixe de cle>" } },
 //   "urls":    { "<prefixe de cle>": "https://...{name}.7z" },
 //   "chd_url": "https://...{name}...{disk}"
+// Et, chez LolRoms (2026-12-30), les samples de FinalBurn Neo, une archive par
+// set : "fbneo_samples": { "<set>": { "f": "<set>.7z", "d": ..., "z": ... } },
+// "fbneo_sample_url": "https://...{file}".
 // La cle d'un jeu est « prefixe/jeu » (« jeu » si le prefixe est vide). Une
 // base sans ces champs (homelab pas encore a jour) : routed() est faux, le
 // launcher lit le site comme avant.
@@ -77,6 +80,9 @@ public:
     // Les disques d'un CHD : (adresse, nom du disque). Vide si le site n'a pas ce CHD.
     std::vector<std::pair<std::string, std::string>> chd_files(const std::string& name) const;
     std::string generated() const { return m_generated; }
+    // L'archive de samples d'un set de FinalBurn Neo : (adresse, nom du fichier), vide si le site ne l'a pas.
+    std::pair<std::string, std::string> sample_file(const std::string& set) const;
+    unsigned long long sample_bytes(const std::string& set) const;
 
 private:
     struct Entry { char basis = 'p'; std::vector<unsigned long> crcs; unsigned long long bytes = 0; std::string date; std::string parent; };   // crcs trie
@@ -86,6 +92,9 @@ private:
     std::unordered_map<std::string, std::unordered_map<std::string, std::string>> m_systems;   // emulateur -> systeme -> prefixe
     std::unordered_map<std::string, std::string> m_urls;   // prefixe -> adresse avec {name}
     std::string m_chd_url;
+    struct Sample { std::string file; unsigned long long bytes = 0; };
+    std::unordered_map<std::string, Sample> m_samples;   // set -> son archive
+    std::string m_sample_url;
     std::string m_generated;
     bool m_loaded = false;
 };

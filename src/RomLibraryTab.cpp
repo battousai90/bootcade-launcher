@@ -87,6 +87,7 @@ std::string format_time(int64_t t) {
 //   missing   : pieces absent and nowhere to be found
 bool has_extra_files(const RomAudit::GameEntry& g);
 const char* status_key_of(const RomAudit::GameEntry& g) {
+    if (g.status == "incomplete" && !g.repairable) return "incomplete";
     if (g.status == "incorrect" && g.corrupt == 0) return "misnamed";
     if (g.repairable) return "fixable";
     if (g.status == "incorrect") return "incorrect";
@@ -100,6 +101,7 @@ const char* status_label_of(const std::string& key) {
     if (key == "fixable")   return N_("Fixable");
     if (key == "incorrect") return N_("Incorrect");
     if (key == "extra")     return N_("Extra");
+    if (key == "incomplete") return N_("Incomplete");
     return N_("Missing");
 }
 
@@ -127,7 +129,7 @@ bool can_send_to_import(const RomAudit::GameEntry& g) {
 // A set with CHDs besides its zip is judged by its zip alone here : a wrong
 // or absent CHD must never send a sound zip to quarantine.
 bool can_quarantine_whole(const RomAudit::GameEntry& g) {
-    const std::string& zip = g.has_disks ? g.zip_status : g.status;
+    const std::string& zip = !g.zip_status.empty() ? g.zip_status : g.status;
     return !g.is_chd && g.archive_is_own && zip == "incorrect" && !g.repairable && !g.ignored && g.archive_found && !g.archive.empty();
 }
 bool disks_not_right(const RomAudit::GameEntry& g) {
@@ -364,6 +366,7 @@ void RomLibraryTab::build_table() {
             if (ignored)                      c = m_colours.muted;
             else if (key == "available")      c = m_colours.ok;
             else if (key == "missing")        c = m_colours.err;
+            else if (key == "incomplete")     c = m_colours.warn;
             else if (key == "incorrect")      c = m_colours.warn;
             else if (key == "misnamed")       c = m_colours.info;
             else if (key == "fixable")        c = m_colours.accent;
@@ -566,11 +569,14 @@ void RomLibraryTab::populate() {
         else if (g.misnamed_archive) bits.push_back(_("right content under another file name"));
         else if (g.misplaced_archive) bits.push_back(_("right content in another folder"));
         else if (g.repairable) bits.push_back(_("repairable from the library"));
-        else if (!g.archive_found && (g.has_disks ? g.zip_status : g.status) != "available") bits.push_back(_("no archive found"));
+        else if (!g.archive_found && (!g.zip_status.empty() ? g.zip_status : g.status) != "available") bits.push_back(_("no archive found"));
         int inherited = 0;
         for (const auto& r : g.roms) if (!r.inherited_from.empty()) ++inherited;
         if (inherited) bits.push_back(Glib::ustring::compose(_("%1 from parent/BIOS"), inherited).raw());
         if (g.has_disks && disks_not_right(g)) bits.push_back(_("Fix not available for CHDs"));
+        if (!g.samples_missing.empty())
+            bits.insert(bits.begin(), Glib::ustring::compose(_("%1 sample(s) absent (samples/%2.zip) : download the set"),
+                                                            (int)g.samples_missing.size(), g.sample_set).raw());
         if (g.ignored) bits.insert(bits.begin(), _("ignored"));
         if (g.is_bios) bits.insert(bits.begin(), _("BIOS"));
         // En TETE : la colonne est tronquee, et c'est la seule information
@@ -658,7 +664,7 @@ void RomLibraryTab::update_summary() {
         if (g.ignored) continue;
         const std::string key = status_key_of(g);
         if (key == "available")      ++correct;
-        else if (key == "missing")   ++missing;
+        else if (key == "missing" || key == "incomplete") ++missing;   // both : to download
         else if (key == "incorrect") ++incorrect;
         else if (key == "misnamed")  ++misnamed;
         else if (key == "extra")     ++extra;
@@ -734,7 +740,7 @@ bool RomLibraryTab::row_visible(const Gtk::TreeModel::const_iterator& it) const 
     if (ignored)                 wanted = m_pill_ignored->active();
     else if (key == "orphan")    wanted = m_pill_orphan->active();
     else if (key == "available") wanted = m_pill_correct->active();
-    else if (key == "missing")   wanted = m_pill_missing->active();
+    else if (key == "missing" || key == "incomplete") wanted = m_pill_missing->active();
     else if (key == "incorrect") wanted = m_pill_incorrect->active();
     else if (key == "misnamed")  wanted = m_pill_misnamed->active();
     else if (key == "fixable")   wanted = m_pill_fixable->active();
@@ -824,6 +830,16 @@ void RomLibraryTab::show_set_detail(const Gtk::TreeModel::Row& row) {
         else if (r.inherited && r.state == RomAudit::RomState::Absent)
             where = _("expected from parent/BIOS");
         rr[cols.found_in] = where;
+    }
+    // Its samples : one line each, in their own archive.
+    for (const auto& n : g.samples) {
+        const bool absent = std::find(g.samples_missing.begin(), g.samples_missing.end(), n) != g.samples_missing.end();
+        auto rr = *(store->append());
+        rr[cols.state]        = absent ? _("Absent") : _("Present");
+        rr[cols.expected]     = n + ".wav";
+        rr[cols.crc_expected] = _("sample");
+        rr[cols.crc_found]    = "-";
+        rr[cols.found_in]     = std::string("samples/") + g.sample_set + ".zip";
     }
     for (const auto& x : g.extra_entries) {
         auto rr = *(store->append());

@@ -2234,5 +2234,13 @@
   "right content in another folder": "正しい内容が別のフォルダーにあります",
   "done : inside %1, already received": "完了：%1 に含まれており、受信済み",
   "%1 is inside %2, already received from %3.": "%1 は %2 に含まれており、%3 から受信済みです。",
-  "Downloaded %1 from %2 (inside %3, its parent's archive).": "%2 から %1 をダウンロードしました（親セットのアーカイブ %3 に含まれています）。"
+  "Downloaded %1 from %2 (inside %3, its parent's archive).": "%2 から %1 をダウンロードしました（親セットのアーカイブ %3 に含まれています）。",
+  "%1 sample(s) absent (samples/%2.zip) : download the set": "サンプル %1 個がありません (samples/%2.zip)：ゲームをダウンロードしてください",
+  "sample": "サンプル",
+  "Samples missing": "サンプルなし",
+  "%1 sample(s) still absent from samples/%2.zip": "samples/%2.zip にまだサンプル %1 個がありません",
+  "done : samples/%1.zip": "完了：samples/%1.zip",
+  "Downloaded the samples of %1 (samples/%2.zip).": "%1 のサンプルをダウンロードしました (samples/%2.zip)。",
+  "no ROM folder for the samples": "サンプル用の ROM フォルダーがありません",
+  "these samples are not available on LolRoms": "このサンプルは LolRoms にありません"
 }

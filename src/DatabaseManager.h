@@ -58,6 +58,9 @@ public:
                         const std::string& emulator);
     Game getGame(const std::string& game_name, const std::string& system,
                  const std::string& emulator = "fbneo");
+    // Les CHD que le DAT declare pour ce jeu (getGame ne les charge pas).
+    std::vector<Disk> getDisks(const std::string& game_name, const std::string& system,
+                               const std::string& emulator = "fbneo");
     // Un emulateur vide rend le jeu des deux catalogues.
     std::vector<Game> getAllGamesWithName(const std::string& game_name,
                                           const std::string& emulator = "fbneo");
@@ -206,6 +209,9 @@ public:
     // holds MAME sets : their <device_ref> are only known once MAME's DATs
     // are read again. The main window offers that reload once, then clears it.
     bool needsMameDatResync();
+    // Les samples : une base d'avant leur table les relit une fois (sans question).
+    bool needsSamplesDatResync();
+    bool clearSamplesDatResyncFlag();
     bool clearMameDatResyncFlag();
     // Small named integers in scan_metadata (timestamps, counters), for
     // whatever a screen needs to remember between two launches.

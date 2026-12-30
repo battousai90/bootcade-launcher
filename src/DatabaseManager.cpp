@@ -993,6 +993,38 @@ bool DatabaseManager::createTables() {
     // l'ajouter echoue sans consequence quand elle existe deja.
     sqlite3_exec(m_db, "ALTER TABLE disks ADD COLUMN merge TEXT NOT NULL DEFAULT '';", 0, 0, nullptr);
 
+    // Les samples des jeux (<sample name=.../>), meme logique que disks : table
+    // a part, sans cle etrangere, videe avec les jeux. `set_name` : l'archive
+    // qui les porte (sampleof, sinon le jeu). Une base qui porte deja des jeux
+    // FinalBurn Neo ne les connait qu'apres une relecture de ses DAT : le
+    // drapeau needs_samples_dat_resync la fait faire au demarrage, sans
+    // question (MainWindow).
+    {
+        bool existed = false;
+        sqlite3_stmt* st = nullptr;
+        if (sqlite3_prepare_v2(m_db, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='samples';",
+                               -1, &st, nullptr) == SQLITE_OK) {
+            existed = sqlite3_step(st) == SQLITE_ROW;
+            sqlite3_finalize(st);
+        }
+        if (sqlite3_exec(m_db,
+                "CREATE TABLE IF NOT EXISTS samples ("
+                "  game_id INTEGER NOT NULL,"
+                "  set_name TEXT NOT NULL,"
+                "  name TEXT NOT NULL,"
+                "  PRIMARY KEY(game_id, name));",
+                0, 0, &err_msg) != SQLITE_OK) {
+            std::cerr << "[WARN] Could not create samples: " << err_msg << std::endl;
+            sqlite3_free(err_msg);
+            err_msg = nullptr;
+        } else if (!existed) {
+            sqlite3_exec(m_db,
+                "INSERT OR REPLACE INTO scan_metadata (key, value) "
+                "SELECT 'needs_samples_dat_resync', 1 WHERE EXISTS (SELECT 1 FROM games WHERE emulator = 'fbneo');",
+                0, 0, nullptr);
+        }
+    }
+
     // Les devices des machines MAME (<device_ref>), meme logique que disks :
     // table a part, sans cle etrangere, videe avec les jeux. Une base qui
     // porte deja des sets MAME ne les connait qu'apres une relecture des DAT
@@ -1160,6 +1192,23 @@ bool DatabaseManager::insertGame(const Game& game) {
             if (sqlite3_step(ds) != SQLITE_DONE) { sqlite3_finalize(ds); return false; }
         }
         sqlite3_finalize(ds);
+    }
+
+    if (!game.samples.empty()) {
+        sqlite3_stmt* sp = nullptr;
+        if (sqlite3_prepare_v2(m_db, "INSERT OR REPLACE INTO samples (game_id, set_name, name) VALUES (?, ?, ?);",
+                               -1, &sp, nullptr) != SQLITE_OK) {
+            std::cerr << "Erreur préparation insertion samples: " << sqlite3_errmsg(m_db) << std::endl;
+            return false;
+        }
+        for (const auto& name : game.samples) {
+            sqlite3_reset(sp);
+            sqlite3_bind_int64(sp, 1, game_id);
+            sqlite3_bind_text(sp, 2, game.sample_set.c_str(), -1, SQLITE_STATIC);
+            sqlite3_bind_text(sp, 3, name.c_str(), -1, SQLITE_STATIC);
+            if (sqlite3_step(sp) != SQLITE_DONE) { sqlite3_finalize(sp); return false; }
+        }
+        sqlite3_finalize(sp);
     }
 
     if (!game.devices.empty()) {
@@ -1533,6 +1582,23 @@ std::vector<Game> DatabaseManager::loadAllGames(bool with_roms, const std::strin
         sqlite3_finalize(disks_stmt);
     }
 
+    // Les samples, de la meme facon. Ordre d'insertion : celui du DAT.
+    const char* samples_sql = emulator.empty()
+        ? "SELECT game_id, set_name, name FROM samples ORDER BY rowid;"
+        : "SELECT s.game_id, s.set_name, s.name FROM samples s "
+          "JOIN games g ON g.id = s.game_id WHERE g.emulator = ? ORDER BY s.rowid;";
+    sqlite3_stmt* samples_stmt = nullptr;
+    if (sqlite3_prepare_v2(m_db, samples_sql, -1, &samples_stmt, nullptr) == SQLITE_OK) {
+        if (!emulator.empty()) sqlite3_bind_text(samples_stmt, 1, emulator.c_str(), -1, SQLITE_TRANSIENT);
+        while (sqlite3_step(samples_stmt) == SQLITE_ROW) {
+            auto it = id_to_index.find(sqlite3_column_int64(samples_stmt, 0));
+            if (it == id_to_index.end()) continue;
+            games[it->second].sample_set = safe_column_text(samples_stmt, 1);
+            games[it->second].samples.push_back(safe_column_text(samples_stmt, 2));
+        }
+        sqlite3_finalize(samples_stmt);
+    }
+
     // Les devices des machines MAME, de la meme facon. Ordre d'insertion :
     // celui du DAT.
     const char* devices_sql = emulator.empty()
@@ -1790,6 +1856,29 @@ Game DatabaseManager::getGame(const std::string& game_name, const std::string& s
     return game;
 }
 
+std::vector<Disk> DatabaseManager::getDisks(const std::string& game_name, const std::string& system,
+                                            const std::string& emulator) {
+    std::lock_guard<std::recursive_mutex> lock(m_mutex);
+    std::vector<Disk> disks;
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(m_db,
+            "SELECT d.name, d.sha1, d.merge FROM disks d JOIN games g ON g.id = d.game_id "
+            "WHERE g.name = ? AND g.system = ? AND g.emulator = ?;", -1, &st, nullptr) != SQLITE_OK)
+        return disks;
+    sqlite3_bind_text(st, 1, game_name.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 2, system.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 3, emulator.c_str(), -1, SQLITE_TRANSIENT);
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        Disk d;
+        d.name  = safe_column_text(st, 0);
+        d.sha1  = safe_column_text(st, 1);
+        d.merge = safe_column_text(st, 2);
+        disks.push_back(std::move(d));
+    }
+    sqlite3_finalize(st);
+    return disks;
+}
+
 std::vector<Game> DatabaseManager::getAllGamesWithName(const std::string& game_name,
                                                       const std::string& emulator) {
     std::lock_guard<std::recursive_mutex> lock(m_mutex);
@@ -1869,6 +1958,7 @@ bool DatabaseManager::clearGames(const std::string& emulator) {
     // to cascade from.
     const char* sqls[] = {
         "DELETE FROM disks WHERE game_id IN (SELECT id FROM games WHERE emulator = ?);",
+        "DELETE FROM samples WHERE game_id IN (SELECT id FROM games WHERE emulator = ?);",
         "DELETE FROM devices WHERE game_id IN (SELECT id FROM games WHERE emulator = ?);",
         "DELETE FROM roms WHERE game_id IN (SELECT id FROM games WHERE emulator = ?);",
         "DELETE FROM games WHERE emulator = ?;",
@@ -1895,7 +1985,7 @@ bool DatabaseManager::clearGames(const std::string& emulator) {
 }
 
 bool DatabaseManager::clearAllData() {
-    const char* sql = "DELETE FROM disks; DELETE FROM devices; DELETE FROM roms; DELETE FROM games;";
+    const char* sql = "DELETE FROM disks; DELETE FROM samples; DELETE FROM devices; DELETE FROM roms; DELETE FROM games;";
     char* err_msg = nullptr;
     
     int rc = sqlite3_exec(m_db, sql, 0, 0, &err_msg);
@@ -2352,6 +2442,7 @@ bool DatabaseManager::removeGamesFromDat(const std::string& filename) {
 
     for (const char* del_children : {
              "DELETE FROM disks WHERE game_id IN (SELECT id FROM games WHERE dat_source = ?);",
+             "DELETE FROM samples WHERE game_id IN (SELECT id FROM games WHERE dat_source = ?);",
              "DELETE FROM devices WHERE game_id IN (SELECT id FROM games WHERE dat_source = ?);"}) {
         if (sqlite3_prepare_v2(m_db, del_children, -1, &stmt, nullptr) == SQLITE_OK) {
             sqlite3_bind_text(stmt, 1, filename.c_str(), -1, SQLITE_STATIC);
@@ -3445,6 +3536,15 @@ bool DatabaseManager::needsDatResync() {
 
 bool DatabaseManager::needsMameDatResync() {
     return getScanMetadata("needs_mame_dat_resync", 0) != 0;
+}
+
+bool DatabaseManager::needsSamplesDatResync() {
+    return getScanMetadata("needs_samples_dat_resync", 0) != 0;
+}
+
+bool DatabaseManager::clearSamplesDatResyncFlag() {
+    return sqlite3_exec(m_db, "DELETE FROM scan_metadata WHERE key = 'needs_samples_dat_resync';",
+                        0, 0, nullptr) == SQLITE_OK;
 }
 
 bool DatabaseManager::clearMameDatResyncFlag() {

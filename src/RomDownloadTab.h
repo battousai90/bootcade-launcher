@@ -30,6 +30,7 @@ public:
         std::function<std::string()> group_label;          // « FinalBurn Neo Nightly · 66adff7 »
         std::function<std::string()> outbox;               // le dossier Outbox
         std::function<std::string(const std::string&)> library_root;   // 1er dossier de ROMs de l'emulateur
+        std::function<std::string(const std::string&)> samples_folder; // ou FinalBurn Neo lit les samples
     };
     explicit RomDownloadTab(Env env);
     ~RomDownloadTab() override;
@@ -56,6 +57,11 @@ private:
         bool is_chd = false;
         std::vector<unsigned long> crcs;
         bool owned = false;   // deja dans la bibliotheque (ou reparable depuis elle)
+        // Ses samples (samples/<sample_set>.zip), partie du jeu : ils se telechargent avec lui.
+        // zip_ok : son zip est bon, seuls les samples manquent ; ils viennent seuls.
+        std::string sample_set;
+        std::vector<std::string> samples;
+        bool samples_missing = false, zip_ok = false;
     };
     enum class Avail { Unknown, Yes, Verified, Unverified, No, Outdated };
 
