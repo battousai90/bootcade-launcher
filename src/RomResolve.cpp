@@ -304,6 +304,22 @@ DiskResult evaluate_disks(const Game& game, const std::vector<std::string>& root
     return res;
 }
 
+std::string hdd_path(const DiskResult& disks) {
+    std::vector<std::pair<std::string, int>> folders;
+    for (const auto& v : disks.disks) {
+        if (v.state != RomState::Present) continue;
+        const std::string folder = fs::path(v.path).parent_path().parent_path().string();
+        auto it = std::find_if(folders.begin(), folders.end(), [&](const auto& f) { return f.first == folder; });
+        if (it == folders.end()) folders.emplace_back(folder, 1);
+        else                     ++it->second;
+    }
+    std::string best;
+    int most = 0;
+    for (const auto& [folder, count] : folders)
+        if (count > most) { best = folder; most = count; }
+    return best;
+}
+
 // ── CacheIndex ──────────────────────────────────────────────────────────────
 
 bool under_any_root(const std::string& path, const std::vector<std::string>& roots) {

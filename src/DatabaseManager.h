@@ -58,6 +58,9 @@ public:
                         const std::string& emulator);
     Game getGame(const std::string& game_name, const std::string& system,
                  const std::string& emulator = "fbneo");
+    // Les CHD que le DAT declare pour ce jeu (getGame ne les charge pas).
+    std::vector<Disk> getDisks(const std::string& game_name, const std::string& system,
+                               const std::string& emulator = "fbneo");
     // Un emulateur vide rend le jeu des deux catalogues.
     std::vector<Game> getAllGamesWithName(const std::string& game_name,
                                           const std::string& emulator = "fbneo");

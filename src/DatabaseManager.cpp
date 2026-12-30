@@ -1856,6 +1856,29 @@ Game DatabaseManager::getGame(const std::string& game_name, const std::string& s
     return game;
 }
 
+std::vector<Disk> DatabaseManager::getDisks(const std::string& game_name, const std::string& system,
+                                            const std::string& emulator) {
+    std::lock_guard<std::recursive_mutex> lock(m_mutex);
+    std::vector<Disk> disks;
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(m_db,
+            "SELECT d.name, d.sha1, d.merge FROM disks d JOIN games g ON g.id = d.game_id "
+            "WHERE g.name = ? AND g.system = ? AND g.emulator = ?;", -1, &st, nullptr) != SQLITE_OK)
+        return disks;
+    sqlite3_bind_text(st, 1, game_name.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 2, system.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 3, emulator.c_str(), -1, SQLITE_TRANSIENT);
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        Disk d;
+        d.name  = safe_column_text(st, 0);
+        d.sha1  = safe_column_text(st, 1);
+        d.merge = safe_column_text(st, 2);
+        disks.push_back(std::move(d));
+    }
+    sqlite3_finalize(st);
+    return disks;
+}
+
 std::vector<Game> DatabaseManager::getAllGamesWithName(const std::string& game_name,
                                                       const std::string& emulator) {
     std::lock_guard<std::recursive_mutex> lock(m_mutex);

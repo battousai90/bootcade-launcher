@@ -144,6 +144,12 @@ struct DiskResult {
 // missing, else incorrect.
 DiskResult evaluate_disks(const Game& game, const std::vector<std::string>& roots);
 
+// The folder FinalBurn Neo must be given as its HDD path (szAppHDDPath) to open
+// the disks found : it reads <HDD path>/<set or parent>/<disk>.chd, so the one
+// that holds the set folders. It takes a single one : the folder with the most
+// good disks, the first on a tie. Empty when no disk is good.
+std::string hdd_path(const DiskResult& disks);
+
 // ── The zip_contents cache as a source of archives ──────────────────────────
 //
 // Built once from DatabaseManager::getAllZipContents(); indexes every cached
