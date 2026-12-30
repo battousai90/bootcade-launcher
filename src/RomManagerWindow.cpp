@@ -10,6 +10,7 @@
 #include "RomDatTab.h"
 #include "DatSource.h"
 #include "RomResolve.h"
+#include "SampleFiles.h"
 #include "RomManifest.h"
 #include "SettingsUi.h"
 
@@ -186,6 +187,9 @@ RomManagerWindow::RomManagerWindow(Gtk::Window& parent, std::shared_ptr<Database
     denv.library_root = [this](const std::string& emulator) {
         const auto roots = read_roms_paths(emulator);
         return roots.empty() ? std::string() : roots.front();
+    };
+    denv.samples_folder = [this](const std::string& emulator) {
+        return SampleFiles::folder(read_roms_paths(emulator));
     };
     m_downloads = Gtk::make_managed<RomDownloadTab>(denv);
     m_downloads->signal_audit_requested().connect([this] { if (m_library && !m_library->busy()) { show_tab("library"); m_library->start_audit(); } });

@@ -206,6 +206,9 @@ public:
     // holds MAME sets : their <device_ref> are only known once MAME's DATs
     // are read again. The main window offers that reload once, then clears it.
     bool needsMameDatResync();
+    // Les samples : une base d'avant leur table les relit une fois (sans question).
+    bool needsSamplesDatResync();
+    bool clearSamplesDatResyncFlag();
     bool clearMameDatResyncFlag();
     // Small named integers in scan_metadata (timestamps, counters), for
     // whatever a screen needs to remember between two launches.

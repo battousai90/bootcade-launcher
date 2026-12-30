@@ -2234,5 +2234,13 @@
   "right content in another folder": "เนื้อหาถูกต้องแต่อยู่ในโฟลเดอร์อื่น",
   "done : inside %1, already received": "เสร็จสิ้น: อยู่ใน %1 ซึ่งได้รับแล้ว",
   "%1 is inside %2, already received from %3.": "%1 อยู่ใน %2 ซึ่งได้รับจาก %3 แล้ว",
-  "Downloaded %1 from %2 (inside %3, its parent's archive).": "ดาวน์โหลด %1 จาก %2 แล้ว (อยู่ใน %3 ซึ่งเป็นไฟล์ของเกมหลัก)"
+  "Downloaded %1 from %2 (inside %3, its parent's archive).": "ดาวน์โหลด %1 จาก %2 แล้ว (อยู่ใน %3 ซึ่งเป็นไฟล์ของเกมหลัก)",
+  "%1 sample(s) absent (samples/%2.zip) : download the set": "ไม่มีแซมเปิล %1 รายการ (samples/%2.zip) : ดาวน์โหลดเกมนี้",
+  "sample": "แซมเปิล",
+  "Samples missing": "ไม่มีแซมเปิล",
+  "%1 sample(s) still absent from samples/%2.zip": "ยังไม่มีแซมเปิล %1 รายการใน samples/%2.zip",
+  "done : samples/%1.zip": "เสร็จ : samples/%1.zip",
+  "Downloaded the samples of %1 (samples/%2.zip).": "ดาวน์โหลดแซมเปิลของ %1 แล้ว (samples/%2.zip)",
+  "no ROM folder for the samples": "ไม่มีโฟลเดอร์ ROM สำหรับแซมเปิล",
+  "these samples are not available on LolRoms": "LolRoms ไม่มีแซมเปิลชุดนี้"
 }

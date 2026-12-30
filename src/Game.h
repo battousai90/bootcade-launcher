@@ -182,6 +182,14 @@ struct Game {
     // comme un set a part. Seuls ceux qui ont des ROMs a verifier sont gardes.
     // Vide pour FinalBurn Neo.
     std::vector<std::string> devices;
+    // Les samples (bruitages enregistres) du jeu, tels que le DAT les liste
+    // (<sample name="..."/>), et l'archive qui les porte : le sampleof du DAT,
+    // sinon le nom du jeu (FinalBurn Neo : DRV_SAMPLENAME). FinalBurn Neo les
+    // lit dans <samples>/<sample_set>.zip, chacun sous <nom>.wav, .flac ou
+    // .mp3, a la racine. Ils font partie du jeu : un sample absent le rend
+    // « incomplete ». Vide pour un jeu sans samples.
+    std::string sample_set;
+    std::vector<std::string> samples;
     std::string status = "missing";  // "available", "missing", "incorrect", "incomplete"
     
     // Video information

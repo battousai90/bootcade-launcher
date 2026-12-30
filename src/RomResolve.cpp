@@ -4,6 +4,7 @@
 #include "AppContext.h"
 #include "DatSource.h"
 #include "RomScanner.h"
+#include "SampleFiles.h"
 
 #include <nlohmann/json.hpp>
 
@@ -12,6 +13,7 @@
 #include <cctype>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <sstream>
 
 namespace fs = std::filesystem;
@@ -476,6 +478,38 @@ const Archive* CacheIndex::for_game(const Game& game) const {
     return best;
 }
 
+// ── Samples ─────────────────────────────────────────────────────────────────
+
+SampleResult evaluate_samples(const Game& game, const CacheIndex& index) {
+    SampleResult r;
+    if (game.samples.empty() || game.sample_set.empty()) return r;
+    r.set = game.sample_set;
+    r.missing = game.samples;
+    // Several samples folders (two ROM folders) : the one with the fewest gaps.
+    const Archive* best = nullptr;
+    size_t best_missing = 0;
+    std::map<std::string, std::pair<const Archive*, const Archive*>> by_dir;   // folder -> (zip, 7z)
+    for (const Archive* a : index.in_folder(kSamplesFolder, game.sample_set)) {
+        const std::string ext = lower(fs::path(a->path).extension().string());
+        auto& slot = by_dir[fs::path(a->path).parent_path().string()];
+        if (ext == ".zip") slot.first = a;
+        else if (ext == ".7z") slot.second = a;
+    }
+    for (const auto& [dir, pair] : by_dir) {
+        const Archive* a = pair.first ? pair.first : pair.second;
+        if (!a) continue;
+        std::vector<std::string> miss = SampleFiles::missing(a->entries, game.samples);
+        if (!best || miss.size() < best_missing) {
+            best = a;
+            best_missing = miss.size();
+            r.path = a->path;
+            r.missing = std::move(miss);
+        }
+    }
+    r.status = r.missing.empty() ? "available" : "incomplete";
+    return r;
+}
+
 // ── Cache pass for inherited ROMs ───────────────────────────────────────────
 
 int resolve_inherited_from_cache(std::shared_ptr<DatabaseManager> db,
@@ -505,6 +539,7 @@ int resolve_inherited_from_cache(std::shared_ptr<DatabaseManager> db,
     auto is_touched = [&](const Game& g) {
         if (touched.empty()) return true;
         if (touched.count(lower(g.name))) return true;
+        if (!g.sample_set.empty() && touched.count(lower(g.sample_set))) return true;
         std::string name = g.romof;
         for (int depth = 0; depth < 8 && !name.empty(); ++depth) {
             if (touched.count(lower(name))) return true;
@@ -522,12 +557,16 @@ int resolve_inherited_from_cache(std::shared_ptr<DatabaseManager> db,
     for (const auto& g : games) {
         bool inherits = std::any_of(g.roms.begin(), g.roms.end(),
                                     [](const Rom& r) { return r.is_inherited(); });
-        if (!inherits || !is_touched(g)) continue;
+        // A set with samples is judged here too : its zip alone said
+        // "available" during the scan, its samples are another archive.
+        if ((!inherits && g.samples.empty()) || !is_touched(g)) continue;
 
         const Archive* own = index.for_game(g);
         if (!own) continue;   // the cache has nothing to say about this set
 
         std::string status = status_of(g, own, archive_for, game_for);
+        if (!status.empty() && !g.samples.empty())
+            status = combine_status(status, evaluate_samples(g, index).status);
         if (status.empty() || status == g.status) continue;
         // With the folder the set's own archive sits in, like the live scan
         // records it : that is what lets a removed ROM directory take its
@@ -594,6 +633,9 @@ struct CachePass {
         // A zip and CHDs (single-folder MAME DAT : kinst) : one verdict for
         // the set, the zip's and the disks' together.
         if (!g.disks.empty()) v.status = combine_status(v.status, evaluate_disks(g, roots).status);
+        // Its samples : part of the set, in their own archive (samples/<set>.zip).
+        if (!v.status.empty() && !g.samples.empty())
+            v.status = combine_status(v.status, evaluate_samples(g, index).status);
         if (v.status.empty()) return;    // only nodumps
         ++out.evaluated;
         if (v.status == "available")       ++out.available;

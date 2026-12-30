@@ -8,6 +8,7 @@
 #include "CrcDb.h"
 #include "RetroRoms.h"
 #include "RomDownload.h"
+#include "SampleFiles.h"
 #include "SourcesDialog.h"
 #include "i18n.h"
 
@@ -648,8 +649,14 @@ void RomDownloadTab::refresh() {
         if (!g.is_chd && !g.archive_is_own) continue;
         // Ce que la bibliotheque a deja (ou peut reconstruire elle-meme) reste
         // dans la liste : le joueur voit tout, et peut tout retelecharger.
-        const bool owned = (g.status != "missing" && g.status != "incorrect") || g.repairable;
+        const std::string& zip = !g.zip_status.empty() ? g.zip_status : g.status;
+        const bool zip_owned = (zip != "missing" && zip != "incorrect") || g.repairable;
+        const bool owned = zip_owned && g.samples_missing.empty();
         Set s{g.dat_header, g.name, g.description, g.system, rep->emulator, g.status, g.is_chd, {}, owned};
+        s.sample_set      = g.sample_set;
+        s.samples         = g.samples;
+        s.samples_missing = !g.samples_missing.empty();
+        s.zip_ok          = zip_owned;
         // Les ROMs PROPRES du jeu : celles du parent (merge=) se verifient dans le zip du parent,
         // et un site range tantot des zips split, tantot complets.
         for (const auto& r : g.roms) if (!r.is_disk && !r.inherited && !r.merge_attr && r.crc) s.crcs.push_back(r.crc);
@@ -707,7 +714,8 @@ void RomDownloadTab::populate() {
         row[m_cols.include]    = false;
         row[m_cols.game]       = s.description.empty() ? s.name : s.name + "  (" + s.description + ")";
         row[m_cols.system]     = s.system;
-        row[m_cols.status]     = s.owned ? _("In library") : s.status == "missing" ? _("Missing") : _("Incorrect");
+        row[m_cols.status]     = s.owned ? _("In library") : s.status == "missing" ? _("Missing")
+                               : s.zip_ok && s.samples_missing ? _("Samples missing") : _("Incorrect");
         row[m_cols.avail]      = text;
         row[m_cols.crc]        = crc;
         {
@@ -1009,6 +1017,37 @@ void RomDownloadTab::worker() {
     // meme parent) partagent la meme archive, qui ne se telecharge qu'une fois.
     struct Received { std::string path; bool via_import = false; std::string parent; int uses = 0; };
     std::map<std::string, Received> received;
+    std::map<std::string, std::string> samples_done;   // set de samples -> "" ou ce qui n'a pas marche
+    // Les samples d'un jeu : le serveur Bootcade s'il est la source (hors quota), sinon LolRoms
+    // d'apres la base du homelab (les autres sites n'en ont pas). Ranges dans samples/<set>.zip.
+    auto fetch_samples = [&](const Set& set, const DownloadSources::Source& src,
+                             const std::function<void(double)>& progress) {
+        SampleFiles::Stored st;
+        const std::string folder = m_env.samples_folder ? m_env.samples_folder(set.emulator) : std::string();
+        if (folder.empty()) { st.error = _("no ROM folder for the samples"); return st; }
+        std::error_code ec;
+        const fs::path tmp = fs::temp_directory_path(ec) / ("bootcade-sample-dl-" + set.sample_set);
+        fs::create_directories(tmp, ec);
+        std::string got;
+        if (src.kind == "bootcade") {
+            auto res = RomDownload::download(RomResolve::kSamplesFolder, set.sample_set, tmp.string(), m_cancel_current, progress);
+            if (res.ok) got = res.path; else st.error = res.reason;
+        } else {
+            CrcDb::Db db;
+            const std::string f = CrcDb::file_for("lolroms", set.emulator);
+            const auto file = !f.empty() && db.load(f) ? db.sample_file(set.sample_set) : std::pair<std::string, std::string>{};
+            if (file.first.empty()) st.error = _("these samples are not available on LolRoms");
+            else {
+                DownloadSources::Result one;
+                if (DownloadSources::fetch_file(file.first, (tmp / file.second).string(), {}, m_cancel_current, progress, one))
+                    got = one.path.empty() ? (tmp / file.second).string() : one.path;
+                else st.error = one.reason;
+            }
+        }
+        if (!got.empty()) st = SampleFiles::store(got, folder, set.sample_set, set.samples);
+        fs::remove_all(tmp, ec);
+        return st;
+    };
     for (;;) {
         std::shared_ptr<Item> item;
         {
@@ -1032,9 +1071,13 @@ void RomDownloadTab::worker() {
         DownloadSources::Result r;
         bool quota_stop = false, wrong = false, via_import = false, reused = false;
         std::string shared_url, shared_parent;   // l'archive telechargee pour ce jeu (LolRoms), son parent
+        // Son zip est bon, seuls ses samples manquent : ils viennent seuls, sans le zip ni le quota.
+        const bool samples_only = s.zip_ok && s.samples_missing && !s.is_chd;
 
         // Le quota, avant de demander quoi que ce soit.
-        if (src.kind == "bootcade") {
+        if (samples_only) {
+            r.ok = true;
+        } else if (src.kind == "bootcade") {
             if (!bootcade_asked) {
                 const auto q = RomDownload::fetch_quota();
                 bootcade_asked = true;
@@ -1048,7 +1091,7 @@ void RomDownloadTab::worker() {
             r.reason = _("daily quota reached");
         }
 
-        if (!quota_stop) {
+        if (!quota_stop && !samples_only) {
             if (src.kind == "bootcade") {
                 RomDownload::ServerView view;
                 const auto offer = view.check(s.dat_header, s.name);
@@ -1141,6 +1184,30 @@ void RomDownloadTab::worker() {
         }
 
         if (r.ok && !reused && !shared_url.empty()) received[shared_url] = {r.path, via_import, shared_parent, 0};
+
+        // Ses samples, partie du jeu : une archive par set, une seule fois par file.
+        std::string samples_note;
+        if (r.ok && s.samples_missing && !s.sample_set.empty() && !m_cancel_current) {
+            auto done = samples_done.find(s.sample_set);
+            if (done == samples_done.end()) {
+                const SampleFiles::Stored st = fetch_samples(s, src, progress);
+                done = samples_done.emplace(s.sample_set, st.ok && st.missing.empty() ? std::string()
+                                            : !st.ok ? st.error
+                                            : Glib::ustring::compose(_("%1 sample(s) still absent from samples/%2.zip"),
+                                                                     (int)st.missing.size(), s.sample_set).raw()).first;
+                if (st.ok) { std::lock_guard<std::mutex> lk(m_qmutex); m_to_library.push_back(s.emulator); }
+            }
+            samples_note = done->second;
+            if (samples_only) {
+                r.ok = samples_note.empty();
+                r.reason = samples_note;
+                r.path = (fs::path(m_env.samples_folder ? m_env.samples_folder(s.emulator) : std::string())
+                          / (s.sample_set + ".zip")).string();
+            } else if (!samples_note.empty()) {
+                std::lock_guard<std::mutex> lk(m_qmutex);
+                m_log_lines.push_back(s.name + " : " + samples_note);
+            }
+        }
         const std::string archive = fs::path(r.path).filename().string();
 
         {
@@ -1149,15 +1216,18 @@ void RomDownloadTab::worker() {
                 item->state = State::Done;
                 item->progress = 1.0;
                 item->path = r.path;
-                item->note = reused ? Glib::ustring::compose(_("done : inside %1, already received"), archive).raw()
+                item->note = samples_only ? Glib::ustring::compose(_("done : samples/%1.zip"), s.sample_set).raw()
+                           : reused ? Glib::ustring::compose(_("done : inside %1, already received"), archive).raw()
                            : via_import ? _("done : 7z sent to Import, which converts it")
                            : item->target == "library" ? _("done : in the library")
                            : item->target == "outbox" ? _("done : in the outbox") : _("done");
                 std::error_code ec;
-                if (fs::is_regular_file(r.path, ec) && (via_import || item->target == "inbox")) m_received.push_back(r.path);
+                if (!samples_only && fs::is_regular_file(r.path, ec) && (via_import || item->target == "inbox")) m_received.push_back(r.path);
                 if (item->target == "library" && !via_import) m_to_library.push_back(s.emulator);
                 if (item->target == "outbox" && !via_import) m_outbox_got = true;
-                if (reused)
+                if (samples_only)
+                    m_log_lines.push_back(Glib::ustring::compose(_("Downloaded the samples of %1 (samples/%2.zip)."), s.name, s.sample_set).raw());
+                else if (reused)
                     m_log_lines.push_back(Glib::ustring::compose(_("%1 is inside %2, already received from %3."), s.name, archive, src.name).raw());
                 else if (!shared_parent.empty())
                     m_log_lines.push_back(Glib::ustring::compose(_("Downloaded %1 from %2 (inside %3, its parent's archive)."), s.name, src.name, archive).raw());

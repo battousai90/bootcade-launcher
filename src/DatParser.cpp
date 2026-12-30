@@ -6,6 +6,7 @@
 #include "MameCatalog.h"
 #include "DatCmpText.h"
 #include "DatLayout.h"
+#include "SampleFiles.h"
 #include <pugixml.hpp>
 #include <fstream>
 #include <stdlib.h>
@@ -162,6 +163,7 @@ std::vector<Game> DatParser::parse(const std::string& filepath) {
         read_roms(game_node, game);
         read_disks(game_node, game);
         read_devices(game_node, game);
+        SampleFiles::read_dat(game_node, game);
 
         // Extract system name from header
         auto header = games_node.child("header");
@@ -371,6 +373,7 @@ int DatParser::importDatafile(const std::string& filepath, std::shared_ptr<Datab
         read_roms(game_node, game);
         read_disks(game_node, game);
         read_devices(game_node, game);
+        SampleFiles::read_dat(game_node, game);
 
         game.status = "missing";  // Default status
         game.dat_source = filename;  // Set the source DAT file

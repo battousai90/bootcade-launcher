@@ -250,6 +250,30 @@ DiskResult evaluate_layout_disks(const std::string& set, const std::vector<DatLa
 // `dir` empty : its parent is named `folder`.
 bool sits_in(const std::string& path, const std::string& folder, const std::string& dir);
 
+// ── Samples ─────────────────────────────────────────────────────────────────
+//
+// The recorded sounds a set lists (<sample name="x"/>), in the archive its DAT
+// names (Game::sample_set) inside a folder named "samples" : FinalBurn Neo
+// reads <samples>/<set>.zip and looks for x.wav, then x.flac, then x.mp3, at
+// the archive's root, case ignored (samples.cpp, zipfn.cpp). The DAT gives no
+// CRC : a name that is there is the sample. They are part of the set : one
+// absent makes it "incomplete".
+
+// The rule itself, and where they go : SampleFiles.
+inline constexpr const char* kSamplesFolder = "samples";
+
+struct SampleResult {
+    std::string set;                    // the archive's name, without ".zip"
+    std::string path;                   // the archive that answered, when one did
+    std::vector<std::string> missing;   // in DAT order
+    // "" (no sample), "available", "incomplete".
+    std::string status;
+};
+
+// Every sample of `game`, in the archive FinalBurn Neo opens : <set>.zip in a
+// "samples" folder the cache knows, else <set>.7z (ZipOpen's order).
+SampleResult evaluate_samples(const Game& game, const CacheIndex& index);
+
 // ── The playable status (games.status, what the game list shows) ───────────
 //
 // Can the emulator load this set? It reads the set's own archive, then its

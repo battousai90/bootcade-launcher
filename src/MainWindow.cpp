@@ -19,6 +19,7 @@
 #include "RetroAchievements.h"
 #include <map>
 #include "RomResolve.h"
+#include "SampleFiles.h"
 #include "DownloadDialog.h"
 #include "HostLibraries.h"
 #include "GameListSetup.h"
@@ -644,6 +645,14 @@ MainWindow::MainWindow(std::shared_ptr<DatabaseManager> database,
     else if (m_database && m_database->needsMameDatResync())
         Glib::signal_idle().connect_once(
             sigc::mem_fun(*this, &MainWindow::ask_mame_dat_resync));
+    // Les samples (2.1.6) : les DAT FinalBurn Neo deja charges sont relus une
+    // fois, seuls, sans question : le joueur n'a rien a faire pour que ses
+    // jeux a samples soient juges avec eux.
+    if (m_database && m_database->needsSamplesDatResync())
+        Glib::signal_idle().connect_once([this] {
+            m_database->clearSamplesDatResyncFlag();
+            do_update_dat("fbneo");
+        });
 
     // Apply the saved theme, and react to theme/language changes from Settings.
     apply_theme(m_settings_panel.get_theme());
@@ -3440,6 +3449,11 @@ void MainWindow::on_play_clicked() {
         }
     }
     update_fbneo_config(launch_dirs);
+
+    // Les samples : FinalBurn Neo les cherche dans UN dossier (szAppSamplesPath,
+    // support/samples/ par defaut), en <set>.zip : celui de la bibliotheque.
+    if (const std::string samples = SampleFiles::folder(roms_paths); !samples.empty())
+        FbneoPaths::set_ini_value("szAppSamplesPath", FbneoPaths::with_trailing_separator(samples));
     
     
     // Set the correct system in FBNeo config before launching

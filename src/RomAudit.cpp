@@ -387,6 +387,19 @@ Report audit(std::shared_ptr<DatabaseManager> db,
             }
         }
 
+        // Its samples : another archive (samples/<set>.zip), part of the set.
+        // Judged after the repair verdict, which is about the zip : a missing
+        // sample is downloaded, never rebuilt.
+        if (!g.samples.empty() && !e.is_chd) {
+            const RomResolve::SampleResult sr = RomResolve::evaluate_samples(g, index);
+            e.sample_set      = sr.set;
+            e.samples         = g.samples;
+            e.samples_missing = sr.missing;
+            e.samples_archive = sr.path;
+            if (e.zip_status.empty()) e.zip_status = e.status;
+            e.status = RomResolve::combine_status(e.status, sr.status);
+        }
+
         // An ignored set keeps its real status (so "why did I ignore this?"
         // still has an answer) but is a bucket of its own: not a problem to
         // count, not a repair to offer.
@@ -398,7 +411,7 @@ Report audit(std::shared_ptr<DatabaseManager> db,
         }
 
         if (e.status == "available")      rep.available++;
-        else if (e.status == "incorrect") rep.incorrect++;
+        else if (e.status == "incorrect" || e.status == "incomplete") rep.incorrect++;
         else                              rep.missing++;
         if (e.repairable) rep.repairable++;
 
@@ -473,8 +486,15 @@ Report audit(std::shared_ptr<DatabaseManager> db,
     // scans) is still a real game, just not the one instance a same-named
     // system folder in another root happened to win for its GameEntry.
     report(cb, 96.0, _("Checking for orphan archives…"));
+    // The samples archives the DAT names (samples/<set>.zip) : part of their
+    // games, never orphans.
+    std::unordered_set<std::string> sample_sets;
+    for (const auto& g : games) if (!g.sample_set.empty()) sample_sets.insert(lower(g.sample_set));
     for (const auto& [path, a] : index.all()) {
         if (cancelled(cb)) { rep.cancelled = true; return rep; }
+        if (lower(fs::path(path).parent_path().filename().string()) == RomResolve::kSamplesFolder
+            && sample_sets.count(lower(fs::path(path).stem().string())))
+            continue;
         // A name is not enough on its own : the archive must also hold some ROM
         // of a set so named. A zip left under a set's former name (the DAT
         // renamed MSX berserk to berzerk, and NES has a berserk of its own)
