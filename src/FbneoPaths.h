@@ -33,6 +33,9 @@ bool is_win32_build(const std::string& exe);
 // Pose « cle valeur » dans l'ini principal (cree le fichier au besoin).
 bool set_ini_value(const std::string& key, const std::string& value);
 
+// La valeur d'une cle de l'ini principal, "" si elle n'y est pas.
+std::string ini_value(const std::string& key);
+
 // Un dossier de ROMs, tel que FinalBurn Neo le veut dans son ini : avec un
 // separateur final.
 std::string with_trailing_separator(std::string path);

@@ -142,12 +142,22 @@ struct DiskResult {
 // Every disk of `game`, looked for under each of `roots`. A good copy anywhere
 // wins over a wrong one ; status : all present → available, any absent →
 // missing, else incorrect.
-DiskResult evaluate_disks(const Game& game, const std::vector<std::string>& roots);
+//
+// `beside` : folders that may hold <set>/<disk>.chd themselves, looked at after
+// the roots for a FinalBurn Neo set only. See disk_folders.
+DiskResult evaluate_disks(const Game& game, const std::vector<std::string>& roots,
+                          const std::vector<std::string>& beside = {});
+
+// Where else the CHDs of FinalBurn Neo sets may be : every folder that holds an
+// archive (`archive_folders`), at any depth, then the emulator's own HDD folder.
+std::vector<std::string> disk_folders(const std::vector<std::string>& archive_folders);
 
 // The folder FinalBurn Neo must be given as its HDD path (szAppHDDPath) to open
 // the disks found : it reads <HDD path>/<set or parent>/<disk>.chd, so the one
 // that holds the set folders. It takes a single one : the folder with the most
-// good disks, the first on a tie. Empty when no disk is good.
+// good disks, then with the most disks at all : the emulator opens a CHD whose
+// SHA1 is not the DAT's, and only it can say whether the game runs with it.
+// The first on a tie. Empty when no disk was found.
 std::string hdd_path(const DiskResult& disks);
 
 // ── The zip_contents cache as a source of archives ──────────────────────────
@@ -188,6 +198,8 @@ public:
     std::vector<const Archive*> in_tree(const std::string& folder, const std::string& set) const;
     const Archive* by_path(const std::string& path) const;
     const std::unordered_map<std::string, Archive>& all() const { return m_archives; }
+    // Every folder that holds an archive, once.
+    std::vector<std::string> folders() const;
     size_t         size() const { return m_archives.size(); }
     bool           empty() const { return m_archives.empty(); }
     // Ce que le cache du scan contenait, et pourquoi ce n'est pas tout dans l'index :

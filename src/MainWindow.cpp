@@ -2749,6 +2749,7 @@ void MainWindow::on_reset_game_settings() {
                            "bc-error.svg");
         return;
     }
+    ControllerManager::forget_game_changes(rom);
     std::cout << "[Settings] " << rom << ": per-game settings moved to " << bak << "\n";
     refresh_reset_settings_item();
 }
@@ -3460,7 +3461,8 @@ void MainWindow::on_play_clicked() {
     if (auto disks = m_database->getDisks(rom_name, game_system); !disks.empty()) {
         Game g = m_database->getGame(rom_name, game_system);
         g.disks = std::move(disks);
-        if (const std::string hdd = RomResolve::hdd_path(RomResolve::evaluate_disks(g, roms_paths)); !hdd.empty())
+        if (const std::string hdd = RomResolve::hdd_path(
+                RomResolve::evaluate_disks(g, roms_paths, RomResolve::disk_folders(launch_dirs))); !hdd.empty())
             FbneoPaths::set_ini_value("szAppHDDPath", FbneoPaths::with_trailing_separator(hdd));
     }
     
@@ -3539,6 +3541,8 @@ void MainWindow::on_play_clicked() {
 
     // Repair a config left conflicting by a previous session before the game
     // starts, so the fix takes effect from this launch rather than the next.
+    // Une partie precedente que le launcher n'a pas vue finir passe d'abord.
+    ControllerManager::put_back_saved_devices(fbneo_rom_name);
     ControllerManager::fix_player2_input_conflicts(fbneo_rom_name);
     // Wheels, paddles, dials and pointers: FBNeo leaves them on the keyboard,
     // and no per-player default can reach them (see apply_analog_bindings).
@@ -3550,11 +3554,12 @@ void MainWindow::on_play_clicked() {
         // Les manettes d'AUJOURD'HUI : chaque joueur retrouve la sienne par son
         // nom, et sans elle le joueur 1 joue au clavier (voir use_current_devices).
         ControllerConfig launch_profile = *saved_profile;
-        ControllerManager::adopt_plugged_pads(launch_profile, ControllerManager::list_devices());
+        const std::vector<JoystickInfo> plugged = ControllerManager::list_devices();
+        ControllerManager::adopt_plugged_pads(launch_profile, plugged);
         if (own_profile) ControllerManager::write_game_config(launch_profile, fbneo_rom_name);
         ControllerManager::apply_analog_bindings(fbneo_rom_name, launch_profile);
         // En dernier, une fois les boutons poses.
-        ControllerManager::use_current_devices(fbneo_rom_name, launch_profile);
+        ControllerManager::use_current_devices(fbneo_rom_name, launch_profile, plugged);
     }
 
     // Snapshot of the score table BEFORE play. Without it the server cannot
@@ -8047,13 +8052,27 @@ void MainWindow::on_scan_progress() {
  * (aucune archive relue), en arriere-plan, puis la liste se recharge. MAME
  * n'est pas concerne : ses DAT n'ont ni BIOS ni parent a heriter. */
 void MainWindow::refresh_statuses_if_rules_changed() {
-    constexpr int kStatusRules = 2;   // 2 : « incomplete » (BIOS ou parent absent)
-    if (m_database->getScanMetadata("status_rules", 0) >= kStatusRules) return;
-    std::thread([this, alive = m_alive_token, db = m_database] {
-        const auto r = RomResolve::resolve_all_from_cache(db, DatSource::roms_paths_for("fbneo"), "fbneo");
-        std::cout << "[INFO] Statuses re-judged : " << r.changed << " changed, "
-                  << r.incomplete << " incomplete" << std::endl;
-        if (!r.cancelled) db->setScanMetadata("status_rules", kStatusRules);
+    // 2 : « incomplete » (BIOS ou parent absent). 3 : les CHD comptent.
+    constexpr int kStatusRules = 3;
+    const int known = m_database->getScanMetadata("status_rules", 0);
+    if (known >= kStatusRules) return;
+    // Un disque debranche ferait juger absent ce qui ne l'est pas : au prochain demarrage.
+    const std::vector<std::string> roots = DatSource::roms_paths_for("fbneo");
+    std::error_code ec;
+    for (const auto& r : roots) if (!std::filesystem::is_directory(r, ec)) return;
+    std::thread([this, known, roots, alive = m_alive_token, db = m_database] {
+        bool done = true;
+        if (known < 2) {
+            const auto r = RomResolve::resolve_all_from_cache(db, roots, "fbneo");
+            std::cout << "[INFO] Statuses re-judged : " << r.changed << " changed, "
+                      << r.incomplete << " incomplete" << std::endl;
+            done = !r.cancelled;
+        } else {
+            // Seulement les jeux qui ont un CHD.
+            const int changed = RomResolve::resolve_inherited_from_cache(db, roots, {"\x1f"});
+            std::cout << "[INFO] Statuses of sets with CHDs re-judged : " << changed << " changed" << std::endl;
+        }
+        if (done) db->setScanMetadata("status_rules", kStatusRules);
         std::lock_guard<std::mutex> live(alive->mutex);
         if (alive->alive) m_status_rules_dispatcher.emit();
     }).detach();

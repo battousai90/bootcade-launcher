@@ -6,6 +6,7 @@
 #include <cmath>
 #include <deque>
 #endif
+#include "AppContext.h"
 #include "FbneoPaths.h"
 #include "Platform.h"
 #ifndef _WIN32
@@ -26,6 +27,7 @@
 #include <cctype>
 #include <cstdio>
 #include <map>
+#include <mutex>
 #include <set>
 #include <array>
 #include <nlohmann/json.hpp>
@@ -1786,36 +1788,132 @@ std::string retarget_players(const std::string& text, const int target[MAX_PLAYE
     return out;
 }
 
-// Les lignes des deux joueurs reprises du fichier d'origine, par leur nom.
-std::string players_from_original(const std::string& current, const std::string& original)
+// Chaque ligne de commande d'un .ini, avec le joueur et l'action qu'elle porte.
+// `change` rend la ligne a ecrire.
+template <typename F>
+std::string each_player_line(const std::string& text, F change)
 {
-    std::map<std::string, std::string> kept;
-    {
-        std::istringstream in(original);
-        std::string line;
-        int fires[MAX_PLAYERS] = {};
-        while (std::getline(in, line)) {
-            const std::string name = switch_line_name(line);
-            if (name.empty()) continue;
-            for (int p = 0; p < MAX_PLAYERS; ++p)
-                if (game_action_of(name, p, fires[p]) >= 0) { kept[name] = line; break; }
-        }
-    }
-    std::istringstream in(current);
+    std::istringstream in(text);
     std::string out, line;
     int fires[MAX_PLAYERS] = {};
     while (std::getline(in, line)) {
         const std::string name = switch_line_name(line);
         if (!name.empty())
-            for (int p = 0; p < MAX_PLAYERS; ++p)
-                if (game_action_of(name, p, fires[p]) >= 0) {
-                    auto it = kept.find(name);
-                    if (it != kept.end()) line = it->second;
-                    break;
-                }
+            for (int p = 0; p < MAX_PLAYERS; ++p) {
+                const int action = game_action_of(name, p, fires[p]);
+                if (action < 0) continue;
+                line = change(p, action, name, line);
+                break;                                       // la ligne appartient a ce joueur
+            }
         out += line + "\n";
     }
     return out;
+}
+
+// La valeur d'une ligne, -1 si elle n'en a pas (« undefined »).
+long line_code(const std::string& line)
+{
+    size_t at = 0, end = 0; uint32_t val = 0;
+    return switch_value(line, at, end, val) ? (long)val : -1;
+}
+
+std::map<std::string, std::string> player_lines(const std::string& text)
+{
+    std::map<std::string, std::string> out;
+    each_player_line(text, [&](int, int, const std::string& name, const std::string& line) {
+        out[name] = line;
+        return line;
+    });
+    return out;
+}
+
+std::string with_code(const std::string& line, uint32_t code)
+{
+    const size_t q2 = line.find('"', line.find('"') + 1);
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "switch 0x%02X", code);
+    return line.substr(0, line.find_first_not_of(" \t", q2 + 1)) + buf;
+}
+
+bool is_pad_code(long code) { return code >= 0 && (code & 0xF000) == 0x4000; }
+int  pad_of(long code)      { return (int)((code >> 8) & 0xF); }
+
+/* Les touches que le joueur change dans le menu de FinalBurn Neo.
+ *
+ * game_controls.json, a cote de config.json :
+ *   { "<rom>": { "P1": { "<manette>": { "P1 Button 1": {"code": 16517, "pad": "<manette>"} } } } }
+ *
+ * Gardees par manette : deux manettes n'ont pas les memes numeros de boutons,
+ * et un choix fait sur l'une ne vaut rien sur l'autre. "" : le joueur jouait
+ * sans sa manette, au clavier. "pad" nomme la manette du bouton choisi, dont le
+ * numero change avec les branchements ; absent pour une touche. */
+std::mutex g_choices_mutex;
+
+std::string choices_path()
+{
+    return (std::filesystem::path(AppContext::get_config_path()).parent_path() / "game_controls.json").string();
+}
+
+json load_choices()
+{
+    json j;
+    std::ifstream f(choices_path());
+    if (f) { try { f >> j; } catch (...) { j = json(); } }
+    return j.is_object() ? j : json::object();
+}
+
+void save_choices(const json& j)
+{
+    const std::string path = choices_path(), part = path + ".part";
+    std::error_code ec;
+    {
+        std::ofstream fo(part);
+        if (!fo) { std::cerr << "[ControllerManager] Cannot write " << path << "\n"; return; }
+        fo << j.dump(2, ' ', false, json::error_handler_t::replace) << std::endl;
+        if (!fo) { std::filesystem::remove(part, ec); return; }
+    }
+    std::filesystem::rename(part, path, ec);
+    if (ec) std::cerr << "[ControllerManager] Cannot write " << path << ": " << ec.message() << "\n";
+}
+
+// La manette d'un joueur, telle que game_controls.json la nomme.
+std::string choice_pad(const PlayerConfig& player, int target)
+{
+    return target >= 0 ? trim_spaces(player.device_name) : std::string();
+}
+
+// Les choix du joueur, poses par-dessus son profil.
+std::string apply_choices(const std::string& text, const std::string& rom, const int target[MAX_PLAYERS],
+                          const ControllerConfig& cfg, const std::vector<std::string>& pads)
+{
+    json all;
+    { std::lock_guard<std::mutex> lock(g_choices_mutex); all = load_choices(); }
+    if (!all.contains(rom) || !all[rom].is_object()) return text;
+    const json& game = all[rom];
+    return each_player_line(text, [&](int p, int, const std::string& name, const std::string& line) -> std::string {
+        const std::string player = "P" + std::to_string(p + 1);
+        if (target[p] == -2 || p >= (int)cfg.players.size() || !game.contains(player)) return line;
+        const std::string mine = choice_pad(cfg.players[p], target[p]);
+        const json& by_pad = game[player];
+        if (!by_pad.is_object() || !by_pad.contains(mine) || !by_pad[mine].is_object()
+            || !by_pad[mine].contains(name)) return line;
+        const json& choice = by_pad[mine][name];
+        if (!choice.is_object() || !choice.contains("code") || !choice["code"].is_number_integer()) return line;
+        uint32_t code = choice["code"].get<uint32_t>();
+        if (is_pad_code(code)) {
+            // Un bouton : sur la manette qui portait ce nom, la ou elle est maintenant.
+            const std::string pad = choice.contains("pad") && choice["pad"].is_string()
+                                  ? choice["pad"].get<std::string>() : std::string();
+            int at = -1;
+            if (target[p] >= 0 && pad == mine) at = target[p];
+            else
+                for (size_t i = 0; at < 0 && i < pads.size(); ++i)
+                    if (!pad.empty() && pads[i] == pad) at = (int)i;
+            if (at < 0) return line;                         // debranchee : le profil
+            code = (code & 0xF0FFu) | ((uint32_t)(at & 0xF) << 8);
+        }
+        return with_code(line, code);
+    });
 }
 
 // Les reglages par joueur (p1defaults.ini, p2defaults.ini) : tout le fichier
@@ -1837,29 +1935,148 @@ std::string retarget_defaults(const std::string& text, int target)
     return out;
 }
 
+// Action -> code, d'apres un reglage par joueur (« input "p1 fire 3" switch ... »).
+json codes_of_defaults(const std::string& text, int player)
+{
+    std::map<std::string, long> by_name;
+    std::istringstream in(text);
+    for (std::string line; std::getline(in, line); )
+        if (const std::string name = switch_line_name(line); !name.empty() && line_code(line) >= 0)
+            by_name[name] = line_code(line);
+    json out = json::object();
+    const std::string prefix = "p" + std::to_string(player + 1) + " ";
+    for (int a = 0; a < GAME_ACTION_COUNT; ++a)
+        for (const std::string& name : fbneo_default_names(static_cast<GameAction>(a)))
+            if (auto it = by_name.find(prefix + name); it != by_name.end()) { out[std::to_string(a)] = it->second; break; }
+    return out;
+}
+
 const char* const kMark = "// bootcade-device-map";
 
-// Remet un fichier tel qu'il etait avant le lancement. Les reglages que le jeu
-// a ecrits entre-temps (DIP...) sont gardes : seules les commandes des deux
-// joueurs reprennent leur forme d'origine.
-void put_back_file(const std::string& path)
+/* La fin d'une partie : ce que FinalBurn Neo a ecrit, compare a ce qu'on lui
+ * avait donne. Une commande differente est un choix fait dans son menu : elle
+ * est retenue pour ce jeu et cette manette. Le reste reprend sa forme
+ * d'origine, et ce que le jeu a ecrit d'autre (DIP...) est garde. */
+void end_session(const std::string& path, const std::string& rom, const json& session)
+{
+    std::string now;
+    if (!read_all(path, now)) return;
+    int target[MAX_PLAYERS];
+    std::string pad[MAX_PLAYERS];
+    json base[MAX_PLAYERS];
+    for (int p = 0; p < MAX_PLAYERS; ++p) {
+        const json& pl = session.at("players").at(p);
+        target[p] = pl.at("target").get<int>();
+        pad[p]    = pl.at("pad").get<std::string>();
+        base[p]   = pl.at("defaults");
+    }
+    const std::vector<std::string> pads = session.at("pads").get<std::vector<std::string>>();
+    /* Premier lancement : il n'y avait pas de .ini, FinalBurn Neo est parti des
+     * reglages par joueur. Le .ini ne dit pas quel reglage alimente quelle
+     * ligne, et quelques jeux rangent leurs boutons dans un autre ordre : une
+     * ligne differente peut etre un choix du joueur comme l'ordre du jeu.
+     * L'autre joueur tranche : si la meme commande a chez lui le code attendu,
+     * l'ordre est le bon, et la difference vient du joueur. Sans cette preuve,
+     * rien n'est retenu. */
+    const bool first = session.at("first").get<bool>();
+    std::set<int> proven[MAX_PLAYERS];
+    if (first)
+        each_player_line(now, [&](int p, int action, const std::string&, const std::string& line) {
+            const long code = line_code(line);
+            const std::string key = std::to_string(action);
+            uint32_t own = 0;
+            long expected = -1;
+            if (base[p].contains(key))                     expected = base[p][key].get<long>();
+            else if (!base[p].empty())                     expected = -1;
+            else if (keyboard_code_for(p, action, own))    expected = own;
+            else if (p > 0 && is_button_action(static_cast<GameAction>(action)) && is_pad_code(code))
+                expected = (code & 0xFF00) | (0x80 + button_number(static_cast<GameAction>(action)) - 1);
+            if (code >= 0 && code == expected) proven[p].insert(action);
+            return line;
+        });
+    const auto original = player_lines(session.at("original").get<std::string>());
+    const auto launched = player_lines(session.at("launched").get<std::string>());
+    const auto profile  = player_lines(session.at("profile").get<std::string>());
+
+    std::lock_guard<std::mutex> lock(g_choices_mutex);
+    json all = load_choices();
+    const json before = all;
+    int kept = 0;
+    const std::string out = each_player_line(now, [&](int p, int action, const std::string& name,
+                                                      const std::string& line) -> std::string {
+        if (target[p] == -2) return line;                    // pas de manette reglee : le .ini fait foi
+        const long code = line_code(line);
+        long given = -1, by_profile = -1;
+        if (first) {
+            const std::string key = std::to_string(action);
+            if (proven[p == 0 ? 1 : 0].count(action) && base[p].contains(key))
+                given = by_profile = base[p][key].get<long>();
+        } else {
+            if (auto it = launched.find(name); it != launched.end()) given = line_code(it->second);
+            if (auto it = profile.find(name); it != profile.end())   by_profile = line_code(it->second);
+        }
+        // Rien de donne : FinalBurn Neo a rempli la ligne lui-meme.
+        if (code >= 0 && given >= 0 && code != given) {
+            json& player = all[rom]["P" + std::to_string(p + 1)][pad[p]];
+            if (code == by_profile) {
+                if (player.is_object()) player.erase(name);  // revenu a son profil
+            } else {
+                json choice{{"code", code}};
+                if (is_pad_code(code)) {
+                    const int n = pad_of(code);
+                    choice["pad"] = n == target[p] ? pad[p]
+                                  : n < (int)pads.size() ? pads[n] : std::string();
+                }
+                player[name] = std::move(choice);
+                ++kept;
+            }
+            if (target[p] >= 0) return line;
+        } else if (first || (code >= 0 && given < 0 && target[p] >= 0)) {
+            return line;
+        }
+        auto it = original.find(name);
+        return it != original.end() ? it->second : line;
+    });
+    if (all != before) save_choices(all);
+    if (kept)
+        std::cout << "[ControllerManager] " << rom << ": " << kept
+                  << " input(s) changed in FinalBurn Neo kept for this game\n";
+    if (out != now) {
+        std::ofstream fo(path);
+        if (fo) fo << out;
+    }
+}
+
+// Remet un fichier tel qu'il etait avant le lancement. `rom` : le jeu dont
+// c'est le .ini, vide pour un reglage par joueur.
+void put_back_file(const std::string& path, const std::string& rom = "")
 {
     const std::string side = path + ".bcslots";
     std::string kept;
     if (!read_all(side, kept)) return;
     const size_t nl = kept.find('\n');
     const std::string head = kept.substr(0, nl);
-    const std::string original = nl == std::string::npos ? std::string() : kept.substr(nl + 1);
+    const std::string rest = nl == std::string::npos ? std::string() : kept.substr(nl + 1);
 
     std::error_code ec;
     if (head.find("defaults") != std::string::npos) {
         std::ofstream fo(path);                       // ces fichiers ne sont lus qu'au debut
-        if (fo) fo << original;
+        if (fo) fo << rest;
+    } else if (head.find("session") != std::string::npos) {
+        try { end_session(path, rom, json::parse(rest)); }
+        catch (const std::exception& e) {
+            std::cerr << "[ControllerManager] " << side << ": " << e.what() << "\n";
+        }
     } else {
+        // Laisse par une version d'avant la 2.1.7 : l'original seul.
         std::string now;
         if (read_all(path, now)) {
+            const auto original = player_lines(rest);
             std::ofstream fo(path);
-            if (fo) fo << players_from_original(now, original);
+            if (fo) fo << each_player_line(now, [&](int, int, const std::string& name, const std::string& line) {
+                auto it = original.find(name);
+                return it != original.end() ? it->second : line;
+            });
         }
     }
     std::filesystem::remove(side, ec);
@@ -1907,17 +2124,28 @@ void ControllerManager::put_back_saved_devices(const std::string& fbneo_rom_name
 {
     if (fbneo_rom_name.empty()) return;
     const std::string dir = get_fbneo_config_dir();
-    put_back_file(dir + "/games/" + fbneo_rom_name + ".ini");
+    put_back_file(dir + "/games/" + fbneo_rom_name + ".ini", fbneo_rom_name);
     for (int p = 1; p <= MAX_PLAYERS; ++p)
         put_back_file(dir + "/p" + std::to_string(p) + "defaults.ini");
 }
 
-void ControllerManager::use_current_devices(const std::string& fbneo_rom_name,
-                                            const ControllerConfig& cfg)
+void ControllerManager::forget_game_changes(const std::string& fbneo_rom_name)
 {
     if (fbneo_rom_name.empty()) return;
-    // Une session precedente finie sans remise en place (arret brutal).
-    put_back_saved_devices(fbneo_rom_name);
+    // Une partie laissee en plan ne doit pas les faire revenir.
+    std::error_code ec;
+    const std::string ini = get_fbneo_config_dir() + "/games/" + fbneo_rom_name + ".ini";
+    if (std::filesystem::exists(ini + ".bcslots", ec)) put_back_file(ini, fbneo_rom_name);
+    std::lock_guard<std::mutex> lock(g_choices_mutex);
+    json all = load_choices();
+    if (all.erase(fbneo_rom_name)) save_choices(all);
+}
+
+void ControllerManager::use_current_devices(const std::string& fbneo_rom_name,
+                                            const ControllerConfig& cfg,
+                                            const std::vector<JoystickInfo>& present)
+{
+    if (fbneo_rom_name.empty()) return;
 
     // `cfg` est deja rapproche des manettes branchees (adopt_plugged_pads) :
     // un joueur avec un chemin a sa manette, un joueur avec un nom seul l'a
@@ -1939,12 +2167,37 @@ void ControllerManager::use_current_devices(const std::string& fbneo_rom_name,
 
     const std::string dir = get_fbneo_config_dir();
     const std::string ini = dir + "/games/" + fbneo_rom_name + ".ini";
+    // Le nom de chaque manette, a sa position pour FinalBurn Neo.
+    std::vector<std::string> pads;
+    for (const auto& d : present) {
+        const size_t at = (joystick_base_for(d.path) >> 8) & 0xF;
+        if (pads.size() <= at) pads.resize(at + 1);
+        pads[at] = trim_spaces(d.name);
+    }
+    // Ce qu'on donne au jeu, pour reconnaitre a sa sortie ce que le joueur a
+    // change (end_session). Dans le .bcslots, qui survit a un launcher ferme
+    // pendant la partie : le lancement suivant le reprend.
+    json session{{"first", false}, {"original", ""}, {"profile", ""}, {"launched", ""},
+                 {"pads", pads}, {"players", json::array()}};
+    for (int p = 0; p < MAX_PLAYERS; ++p)
+        session["players"].push_back({{"target", target[p]},
+                                      {"pad", p < (int)cfg.players.size() ? choice_pad(cfg.players[p], target[p])
+                                                                         : std::string()},
+                                      {"defaults", json::object()}});
+    auto keep_session = [&] {
+        keep_original(ini, "session", session.dump(-1, ' ', false, json::error_handler_t::replace));
+    };
+
     std::string text;
     bool changed = false;
     if (read_all(ini, text)) {
-        const std::string out = retarget_players(text, target, filled);
+        const std::string by_profile = retarget_players(text, target, filled);
+        const std::string out = apply_choices(by_profile, fbneo_rom_name, target, cfg, pads);
+        session["original"] = text;
+        session["profile"]  = by_profile;
+        session["launched"] = out;
+        keep_session();
         if (out != text) {
-            keep_original(ini, "game", text);
             std::ofstream fo(ini);
             if (fo) fo << out;
             changed = true;
@@ -1952,8 +2205,17 @@ void ControllerManager::use_current_devices(const std::string& fbneo_rom_name,
     } else {
         // Premier lancement : FBNeo cree le .ini depuis les reglages par joueur.
         for (int p = 0; p < MAX_PLAYERS; ++p) {
-            if (target[p] == -2) continue;
             const std::string path = dir + "/p" + std::to_string(p + 1) + "defaults.ini";
+            json& given = session["players"][p]["defaults"];
+            if (target[p] == -2) {
+                if (read_all(path, text)) given = codes_of_defaults(text, p);
+                continue;
+            }
+            if (target[p] == -1 && p == 0)
+                for (int a = 0; a < GAME_ACTION_COUNT; ++a) {
+                    uint32_t code = 0;
+                    if (keyboard_code_for(p, a, code)) given[std::to_string(a)] = code;
+                }
             if (!read_all(path, text)) continue;
             if (target[p] == -1 && p == 0) {
                 // Sans manette, FBNeo reprend ses touches du clavier.
@@ -1964,6 +2226,7 @@ void ControllerManager::use_current_devices(const std::string& fbneo_rom_name,
                 continue;
             }
             const std::string out = retarget_defaults(text, target[p]);
+            given = codes_of_defaults(out, p);
             if (out != text) {
                 keep_original(path, "defaults", text);
                 std::ofstream fo(path);
@@ -1971,6 +2234,10 @@ void ControllerManager::use_current_devices(const std::string& fbneo_rom_name,
                 changed = true;
             }
         }
+        session["first"] = true;
+        std::error_code ec;
+        std::filesystem::create_directories(dir + "/games", ec);
+        keep_session();
     }
     if (changed) {
         std::cout << "[ControllerManager] " << fbneo_rom_name << ": pads set for this game";

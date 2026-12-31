@@ -139,8 +139,19 @@ public:
      * ce que le fichier contenait, un autre ordre au prochain lancement donne
      * la bonne reponse a ce moment-la. */
     static void use_current_devices(const std::string& fbneo_rom_name,
-                                    const ControllerConfig& cfg);
+                                    const ControllerConfig& cfg,
+                                    const std::vector<JoystickInfo>& present);
     static void put_back_saved_devices(const std::string& fbneo_rom_name);
+
+    /* Les commandes changees dans le menu de FinalBurn Neo.
+     *
+     * Le lancement repart toujours du profil : c'est ce qui permet de changer
+     * de manette. Ce que le joueur a change dans le jeu est donc repere a la
+     * sortie (put_back_saved_devices), garde par jeu, joueur et manette dans
+     * game_controls.json, et repose sur le profil au lancement suivant
+     * (use_current_devices). Oublie quand le joueur remet le jeu a zero ou lui
+     * choisit un profil dans Bootcade. */
+    static void forget_game_changes(const std::string& fbneo_rom_name);
 
     // Rapproche un profil des manettes branchees : chaque joueur retrouve SA
     // manette par son nom, quelle que soit sa position dans la liste. Une
