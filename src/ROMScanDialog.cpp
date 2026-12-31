@@ -404,6 +404,9 @@ void ROMScanDialog::worker_thread() {
             add_log_message("All ROM files are up to date - no scanning needed!", Level::Ok);
             add_log_message("Tip: ROMs will be re-scanned if you update DAT files or add/modify ZIP files", Level::Muted);
 
+            // A CHD added or removed leaves its zip as it was.
+            RomResolve::resolve_inherited_from_cache(m_db, m_roms_paths, {"\x1f"});
+
             // Just count cached results
             size_t available_count = m_db->getGameCountByStatus("available");
             size_t incorrect_count = m_db->getGameCountByStatus("incorrect");

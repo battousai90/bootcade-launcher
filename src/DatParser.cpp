@@ -52,6 +52,7 @@ void read_disks(const pugi::xml_node& game_node, Game& game) {
         d.name = disk_node.attribute("name").value();
         d.sha1 = disk_node.attribute("sha1").value();
         d.merge = disk_node.attribute("merge").value();
+        d.optional = std::strcmp(disk_node.attribute("optional").value(), "yes") == 0;
         if (d.name.empty() || d.sha1.empty()) continue;
         std::transform(d.sha1.begin(), d.sha1.end(), d.sha1.begin(),
                        [](unsigned char c) { return (char)std::tolower(c); });

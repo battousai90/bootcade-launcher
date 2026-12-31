@@ -388,6 +388,7 @@ ControllerDialog::ControllerDialog(const std::map<std::string, ControllerConfig>
     m_btn_use_default.set_no_show_all(true);
     m_btn_use_default.signal_clicked().connect([this] {
         ControllerManager::set_game_profile(m_config_path, m_game_rom, "");
+        if (!m_game_mame) ControllerManager::forget_game_changes(m_game_rom);
         if (!m_game_mame && m_profiles.count(m_global_active_profile)) {
             const auto& cfg = m_profiles.at(m_global_active_profile);
             ControllerManager::write_game_config(cfg, m_game_rom);
@@ -1523,6 +1524,7 @@ void ControllerDialog::on_save_clicked() {
                       << m_active_profile_name << "\" (applied at launch)\n";
             return;
         }
+        ControllerManager::forget_game_changes(m_game_rom);
         const int n = ControllerManager::write_game_config(m_config, m_game_rom);
         ControllerManager::apply_analog_bindings(m_game_rom, m_config);
         std::cout << "[ControllerDialog] " << m_game_rom << " uses profile \""

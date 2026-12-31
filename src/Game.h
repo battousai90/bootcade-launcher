@@ -134,6 +134,7 @@ struct Disk {
     std::string name;   // sans l'extension .chd, comme le DAT l'ecrit
     std::string sha1;   // en minuscules
     std::string merge;  // attribut merge= : le meme disque, chez le parent
+    bool optional = false;   // optional="yes" : le jeu demarre sans lui
 };
 
 // Une machine MAME, reduite a ce que l'interface affiche. Les ROMs n'y sont

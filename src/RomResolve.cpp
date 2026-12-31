@@ -3,6 +3,7 @@
 
 #include "AppContext.h"
 #include "DatSource.h"
+#include "FbneoPaths.h"
 #include "RomScanner.h"
 #include "SampleFiles.h"
 
@@ -14,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <set>
 #include <sstream>
 
 namespace fs = std::filesystem;
@@ -239,7 +241,24 @@ std::string chd_header_sha1(const std::string& path) {
     return out;
 }
 
-DiskResult evaluate_disks(const Game& game, const std::vector<std::string>& roots) {
+std::vector<std::string> disk_folders(const std::vector<std::string>& archive_folders) {
+    std::vector<std::string> out;
+    std::unordered_set<std::string> seen;
+    auto add = [&](std::string d) {
+        while (d.size() > 1 && (d.back() == '/' || d.back() == '\\')) d.pop_back();
+        if (!d.empty() && seen.insert(d).second) out.push_back(d);
+    };
+    for (const auto& d : archive_folders) add(d);
+    // Relative in the ini (support/hdd/) : under the emulator's own folder.
+    const fs::path base(FbneoPaths::data_dir());
+    const fs::path set(FbneoPaths::ini_value("szAppHDDPath"));
+    if (!set.empty()) add((set.is_absolute() ? set : base / set).string());
+    add((base / "support" / "hdd").string());
+    return out;
+}
+
+DiskResult evaluate_disks(const Game& game, const std::vector<std::string>& roots,
+                          const std::vector<std::string>& beside) {
     DiskResult res;
     if (game.disks.empty()) return res;
     std::error_code ec;
@@ -263,11 +282,15 @@ DiskResult evaluate_disks(const Game& game, const std::vector<std::string>& root
             homes.emplace_back(game.cloneof, d.name);
         }
         const std::string folder = expected_folder(game);
-        for (const auto& root : roots) {
+        std::vector<std::pair<std::string, bool>> places;   // folder, beside
+        for (const auto& root : roots) places.emplace_back(root, false);
+        if (game.emulator != "mame") for (const auto& b : beside) places.emplace_back(b, true);
+        for (const auto& [root, only_here] : places) {
             if (root.empty()) continue;
             std::vector<fs::path> candidates;
             for (const auto& [set, disk] : homes) {
                 candidates.push_back(fs::path(root) / set / (disk + ".chd"));
+                if (only_here) continue;
                 if (!folder.empty()) candidates.push_back(fs::path(root) / folder / set / (disk + ".chd"));
                 // In the sub-folder its DAT files the set in, too (<dir>).
                 if (!game.dat_dir.empty()) {
@@ -293,6 +316,7 @@ DiskResult evaluate_disks(const Game& game, const std::vector<std::string>& root
             }
             if (v.state == RomState::Present) break;
         }
+        if (v.state == RomState::Absent && d.optional) continue;   // the game starts without it
         if (v.state == RomState::Absent)       all_present = false;
         else if (v.state != RomState::Present) all_correct = false;
         if (res.folder.empty() && !v.path.empty()) res.folder = fs::path(v.path).parent_path().string();
@@ -305,19 +329,20 @@ DiskResult evaluate_disks(const Game& game, const std::vector<std::string>& root
 }
 
 std::string hdd_path(const DiskResult& disks) {
-    std::vector<std::pair<std::string, int>> folders;
+    struct Folder { std::string path; int good = 0, all = 0; };
+    std::vector<Folder> folders;
     for (const auto& v : disks.disks) {
-        if (v.state != RomState::Present) continue;
-        const std::string folder = fs::path(v.path).parent_path().parent_path().string();
-        auto it = std::find_if(folders.begin(), folders.end(), [&](const auto& f) { return f.first == folder; });
-        if (it == folders.end()) folders.emplace_back(folder, 1);
-        else                     ++it->second;
+        if (v.path.empty()) continue;
+        const std::string path = fs::path(v.path).parent_path().parent_path().string();
+        auto it = std::find_if(folders.begin(), folders.end(), [&](const Folder& f) { return f.path == path; });
+        if (it == folders.end()) it = folders.insert(folders.end(), Folder{path});
+        ++it->all;
+        if (v.state == RomState::Present) ++it->good;
     }
-    std::string best;
-    int most = 0;
-    for (const auto& [folder, count] : folders)
-        if (count > most) { best = folder; most = count; }
-    return best;
+    const Folder* best = nullptr;
+    for (const auto& f : folders)
+        if (!best || f.good > best->good || (f.good == best->good && f.all > best->all)) best = &f;
+    return best ? best->path : std::string();
 }
 
 // ── CacheIndex ──────────────────────────────────────────────────────────────
@@ -440,6 +465,12 @@ std::vector<const Archive*> CacheIndex::in_tree(const std::string& folder, const
             if (const Archive* a = by_path(path)) out.push_back(a);
     }
     return out;
+}
+
+std::vector<std::string> CacheIndex::folders() const {
+    std::set<std::string> out;
+    for (const auto& [path, archive] : m_archives) out.insert(fs::path(path).parent_path().string());
+    return {out.begin(), out.end()};
 }
 
 const Archive* CacheIndex::by_path(const std::string& path) const {
@@ -568,19 +599,24 @@ int resolve_inherited_from_cache(std::shared_ptr<DatabaseManager> db,
         return false;
     };
 
+    const std::vector<std::string> beside = disk_folders(index.folders());
     int changed = 0;
     db->beginTransaction();
     for (const auto& g : games) {
         bool inherits = std::any_of(g.roms.begin(), g.roms.end(),
                                     [](const Rom& r) { return r.is_inherited(); });
         // A set with samples is judged here too : its zip alone said
-        // "available" during the scan, its samples are another archive.
-        if ((!inherits && g.samples.empty()) || !is_touched(g)) continue;
+        // "available" during the scan, its samples are another archive. One
+        // with CHDs too, and whatever was scanned : a CHD comes and goes
+        // without its zip changing, and there are only a few dozen of them.
+        if (g.disks.empty() && ((!inherits && g.samples.empty()) || !is_touched(g))) continue;
 
         const Archive* own = index.for_game(g);
         if (!own) continue;   // the cache has nothing to say about this set
 
         std::string status = status_of(g, own, archive_for, game_for);
+        if (!status.empty() && !g.disks.empty())
+            status = combine_status(status, evaluate_disks(g, roots, beside).status);
         if (!status.empty() && !g.samples.empty())
             status = combine_status(status, evaluate_samples(g, index).status);
         if (status.empty() || status == g.status) continue;
@@ -607,6 +643,7 @@ struct CachePass {
     std::unordered_map<std::string, size_t> by_key;   // "name\x1fsystem" → games[i]
     GameLookup    game_for;
     ArchiveLookup archive_for;
+    std::vector<std::string> beside;                  // see disk_folders
 
     CachePass(std::shared_ptr<DatabaseManager> db, const std::vector<std::string>& roots,
               const std::string& emulator, CacheIndex::OnDisk on_disk)
@@ -619,6 +656,7 @@ struct CachePass {
             return it == by_key.end() ? Game{} : games[it->second];
         };
         archive_for = [this](const Game& g) { return index.for_game(g); };
+        if (emulator != "mame") beside = disk_folders(index.folders());
     }
 
     // Judges `g` and writes its status when it changed. `need_own` : leave the
@@ -629,7 +667,7 @@ struct CachePass {
         // single-folder DAT with no ROM of its own) : judged by the headers of
         // its disk files, which no cache holds. A few hundred small reads.
         if (g.roms.empty() && !g.disks.empty()) {
-            const DiskResult d = evaluate_disks(g, roots);
+            const DiskResult d = evaluate_disks(g, roots, beside);
             ++out.evaluated;
             if (d.status == "available")      ++out.available;
             else if (d.status == "incorrect") ++out.incorrect;
@@ -648,7 +686,7 @@ struct CachePass {
         Verdict v = evaluate(g, own, archive_for, game_for);
         // A zip and CHDs (single-folder MAME DAT : kinst) : one verdict for
         // the set, the zip's and the disks' together.
-        if (!g.disks.empty()) v.status = combine_status(v.status, evaluate_disks(g, roots).status);
+        if (!g.disks.empty()) v.status = combine_status(v.status, evaluate_disks(g, roots, beside).status);
         // Its samples : part of the set, in their own archive (samples/<set>.zip).
         if (!v.status.empty() && !g.samples.empty())
             v.status = combine_status(v.status, evaluate_samples(g, index).status);

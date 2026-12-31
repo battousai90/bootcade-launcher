@@ -103,6 +103,16 @@ bool set_ini_value(const std::string& key, const std::string& value) {
     return true;
 }
 
+std::string ini_value(const std::string& key) {
+    std::ifstream in(ini_path());
+    for (std::string line; std::getline(in, line); ) {
+        if (line.compare(0, key.size() + 1, key + " ") != 0) continue;
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        return line.size() > key.size() + 1 ? line.substr(key.size() + 1) : std::string();
+    }
+    return {};
+}
+
 std::string with_trailing_separator(std::string path) {
     if (!path.empty() && path.back() != '/' && path.back() != '\\') path += '/';
     return path;

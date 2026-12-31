@@ -992,6 +992,7 @@ bool DatabaseManager::createTables() {
     // Une table creee par une version de travail, avant la colonne merge :
     // l'ajouter echoue sans consequence quand elle existe deja.
     sqlite3_exec(m_db, "ALTER TABLE disks ADD COLUMN merge TEXT NOT NULL DEFAULT '';", 0, 0, nullptr);
+    sqlite3_exec(m_db, "ALTER TABLE disks ADD COLUMN optional INTEGER NOT NULL DEFAULT 0;", 0, 0, nullptr);
 
     // Les samples des jeux (<sample name=.../>), meme logique que disks : table
     // a part, sans cle etrangere, videe avec les jeux. `set_name` : l'archive
@@ -1178,7 +1179,7 @@ bool DatabaseManager::insertGame(const Game& game) {
 
     if (!game.disks.empty()) {
         sqlite3_stmt* ds = nullptr;
-        if (sqlite3_prepare_v2(m_db, "INSERT OR REPLACE INTO disks (game_id, name, sha1, merge) VALUES (?, ?, ?, ?);",
+        if (sqlite3_prepare_v2(m_db, "INSERT OR REPLACE INTO disks (game_id, name, sha1, merge, optional) VALUES (?, ?, ?, ?, ?);",
                                -1, &ds, nullptr) != SQLITE_OK) {
             std::cerr << "Erreur préparation insertion disks: " << sqlite3_errmsg(m_db) << std::endl;
             return false;
@@ -1189,6 +1190,7 @@ bool DatabaseManager::insertGame(const Game& game) {
             sqlite3_bind_text(ds, 2, d.name.c_str(), -1, SQLITE_STATIC);
             sqlite3_bind_text(ds, 3, d.sha1.c_str(), -1, SQLITE_STATIC);
             sqlite3_bind_text(ds, 4, d.merge.c_str(), -1, SQLITE_STATIC);
+            sqlite3_bind_int (ds, 5, d.optional ? 1 : 0);
             if (sqlite3_step(ds) != SQLITE_DONE) { sqlite3_finalize(ds); return false; }
         }
         sqlite3_finalize(ds);
@@ -1564,8 +1566,8 @@ std::vector<Game> DatabaseManager::loadAllGames(bool with_roms, const std::strin
     // Les CHD, pour les sets qui en ont (MAME seulement) : quelques centaines
     // de lignes, lues de la meme facon.
     const char* disks_sql = emulator.empty()
-        ? "SELECT game_id, name, sha1, merge FROM disks;"
-        : "SELECT d.game_id, d.name, d.sha1, d.merge FROM disks d "
+        ? "SELECT game_id, name, sha1, merge, optional FROM disks;"
+        : "SELECT d.game_id, d.name, d.sha1, d.merge, d.optional FROM disks d "
           "JOIN games g ON g.id = d.game_id WHERE g.emulator = ?;";
     sqlite3_stmt* disks_stmt = nullptr;
     if (sqlite3_prepare_v2(m_db, disks_sql, -1, &disks_stmt, nullptr) == SQLITE_OK) {
@@ -1577,6 +1579,7 @@ std::vector<Game> DatabaseManager::loadAllGames(bool with_roms, const std::strin
             d.name = safe_column_text(disks_stmt, 1);
             d.sha1 = safe_column_text(disks_stmt, 2);
             d.merge = safe_column_text(disks_stmt, 3);
+            d.optional = sqlite3_column_int(disks_stmt, 4) != 0;
             games[it->second].disks.push_back(std::move(d));
         }
         sqlite3_finalize(disks_stmt);
@@ -1862,7 +1865,7 @@ std::vector<Disk> DatabaseManager::getDisks(const std::string& game_name, const 
     std::vector<Disk> disks;
     sqlite3_stmt* st = nullptr;
     if (sqlite3_prepare_v2(m_db,
-            "SELECT d.name, d.sha1, d.merge FROM disks d JOIN games g ON g.id = d.game_id "
+            "SELECT d.name, d.sha1, d.merge, d.optional FROM disks d JOIN games g ON g.id = d.game_id "
             "WHERE g.name = ? AND g.system = ? AND g.emulator = ?;", -1, &st, nullptr) != SQLITE_OK)
         return disks;
     sqlite3_bind_text(st, 1, game_name.c_str(), -1, SQLITE_TRANSIENT);
@@ -1873,6 +1876,7 @@ std::vector<Disk> DatabaseManager::getDisks(const std::string& game_name, const 
         d.name  = safe_column_text(st, 0);
         d.sha1  = safe_column_text(st, 1);
         d.merge = safe_column_text(st, 2);
+        d.optional = sqlite3_column_int(st, 3) != 0;
         disks.push_back(std::move(d));
     }
     sqlite3_finalize(st);
