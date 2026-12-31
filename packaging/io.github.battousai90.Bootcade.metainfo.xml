@@ -60,6 +60,11 @@
 
 
   <releases>
+    <release version="2.1.7" date="2026-12-31">
+      <description>
+        <p>Keep in-game control changes and support more CHD locations</p>
+      </description>
+    </release>
     <release version="2.1.6" date="2026-12-30">
       <description>
         <p>Add FinalBurn Neo samples and automatic CHD folder setup</p>
