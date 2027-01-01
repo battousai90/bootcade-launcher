@@ -1010,6 +1010,7 @@
   "Additional command line arguments": "附加命令行参数",
   "Extra arguments added to every game launch.": "每次启动游戏时添加的额外参数。",
   "Could not reach the release server.": "无法连接到发布服务器。",
+  "GitHub limits version checks from this connection. Try again within the hour.": "GitHub 限制了此网络连接的版本检查次数。请在一小时内重试。",
   "No baseline recorded: download through Bootcade to track updates.": "未记录基准版本：请通过 Bootcade 下载以跟踪更新。",
   "A new FinalBurn Neo build is available.": "有新的 FinalBurn Neo 构建版本可用。",
   "FinalBurn Neo is up to date.": "FinalBurn Neo 已是最新版本。",

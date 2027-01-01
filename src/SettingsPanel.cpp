@@ -3372,7 +3372,10 @@ void SettingsPanel::check_emulator_update_async() {
         {
             std::lock_guard<std::mutex> lock(m_emu_mutex);
             if (!r.ok) {
-                m_emu_update_msg  = _("Could not reach the release server.");
+                // Joint mais quota atteint : ne pas faire croire a une panne.
+                m_emu_update_msg  = r.limited
+                    ? _("GitHub limits version checks from this connection. Try again within the hour.")
+                    : _("Could not reach the release server.");
                 m_emu_update_tone = "warn";
             } else if (known.empty()) {
                 // Rien a comparer : le binaire configure n'a pas ete telecharge
