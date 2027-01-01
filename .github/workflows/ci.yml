@@ -6,9 +6,12 @@ name: Build
 #
 # The same filter has to be on both triggers: work lands through pull requests, so
 # a filter on `push` alone would never apply.
+#
+# Not on main: what lands there was checked by its pull request, and release.yml
+# compiles it again to make the packages.
 on:
   push:
-    branches: [main, Dev]
+    branches: [Dev]
     paths: &code
       - 'src/**'
       - 'CMakeLists.txt'
@@ -16,7 +19,8 @@ on:
       - 'locale/**'
       - 'packaging/**'
       - 'scripts/**'
-      - '.github/workflows/ci.yml'
+      - '.github/workflows/**'
+      - '.github/scripts/**'
   pull_request:
     branches: [main]
     paths: *code
@@ -42,6 +46,11 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, ubuntu-26.04]
+        libzip: [current]
+        include:
+          - os: ubuntu-24.04
+            libzip: pre-1.10
+    name: build (${{ matrix.os }}${{ matrix.libzip != 'current' && ', old libzip API' || '' }})
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -53,17 +62,24 @@ jobs:
             build-essential cmake pkg-config \
             libgtkmm-3.0-dev libpugixml-dev nlohmann-json3-dev \
             libcurl4-openssl-dev libzip-dev libarchive-dev \
-            zlib1g-dev libsqlite3-dev
+            zlib1g-dev libsqlite3-dev python3-yaml
+
+      - name: Check the release workflow
+        if: matrix.libzip == 'current'
+        run: ./.github/scripts/test-release.sh
 
       - name: Configure
+        if: matrix.libzip == 'current'
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 
       - name: Report the detected libzip API
+        if: matrix.libzip == 'current'
         run: |
           echo "libzip $(pkg-config --modversion libzip)"
           grep HAVE_ZIP_SOURCE_ZIP_FILE build/CMakeCache.txt || true
 
       - name: Build
+        if: matrix.libzip == 'current'
         run: cmake --build build -j$(nproc)
 
       # Regression canary for the libzip API split (zip_source_zip_file vs. the
@@ -73,13 +89,14 @@ jobs:
       # today's Ubuntu : verified locally: it compiles, with the expected
       # deprecation warning proving the old branch was really taken.
       - name: Build against the pre-1.10 libzip API (regression canary)
-        if: matrix.os == 'ubuntu-24.04'
+        if: matrix.libzip == 'pre-1.10'
         run: |
           cmake -S . -B build-oldzip -DCMAKE_BUILD_TYPE=Release -DHAVE_ZIP_SOURCE_ZIP_FILE=OFF
           grep -q 'HAVE_ZIP_SOURCE_ZIP_FILE:UNINITIALIZED=OFF' build-oldzip/CMakeCache.txt
           cmake --build build-oldzip --target bootcade -j$(nproc)
 
       - name: Check the install tree resolves
+        if: matrix.libzip == 'current'
         run: |
           cmake --install build --prefix /tmp/prefix
           test -x /tmp/prefix/bin/bootcade
@@ -88,12 +105,14 @@ jobs:
           test -f /tmp/prefix/share/applications/io.github.battousai90.Bootcade.desktop
 
       - name: Validate desktop entry and AppStream metadata
+        if: matrix.libzip == 'current'
         run: |
           sudo apt-get install -y --no-install-recommends desktop-file-utils appstream
           desktop-file-validate /tmp/prefix/share/applications/*.desktop
           appstreamcli validate --no-net /tmp/prefix/share/metainfo/*.metainfo.xml || true
 
       - name: Translation catalogues stay in sync
+        if: matrix.libzip == 'current'
         run: |
           python3 - <<'PY'
           import json, pathlib, sys

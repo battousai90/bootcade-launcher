@@ -148,6 +148,9 @@ jobs:
           fi
           echo "tag=v$NEW" >> "$GITHUB_OUTPUT"
 
+  # package, flatpak and windows build side by side and publish nothing. The
+  # publish job then puts every file online at once, so that no player is offered
+  # a version whose package does not exist yet.
   package:
     needs: version
     runs-on: ubuntu-24.04   # oldest supported glibc → widest compatibility
@@ -180,29 +183,24 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: packages
-          path: dist/*
-
-      - name: Publish the release
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: ${{ needs.version.outputs.tag }}
-          draft: false
-          generate_release_notes: true
-          files: |
+          name: release-linux
+          path: |
             dist/*.AppImage
             dist/*.deb
             dist/*.tar.gz
             dist/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
 
   # Flatpak needs its own runtime image, so it runs separately and is allowed to
   # fail without holding back the other packages.
   flatpak:
-    # Apres « package » : son SHA256SUMS doit exister pour qu'on y ajoute la
-    # ligne du Flatpak (voir plus bas).
-    needs: [version, package]
+    needs: version
     runs-on: ubuntu-24.04
     continue-on-error: true
+    # publish attend ce job : un blocage ne doit pas retenir les autres paquets.
+    timeout-minutes: 40
     container:
       # Must match runtime-version in the manifest. bilelmoussaoui/flatpak-github-actions
       # (Docker Hub) is unmaintained and stuck at gnome-47 : the project moved to
@@ -232,38 +230,19 @@ jobs:
       - name: Name the bundle after its version
         run: mv bootcade.flatpak "bootcade-${{ needs.version.outputs.tag }}-x86_64.flatpak"
 
-      # SHA256SUMS est publie par « package », avant que le Flatpak n'existe :
-      # il n'en contenait donc jamais l'empreinte, et la mise a jour
-      # automatique d'une installation Flatpak echouait faute de pouvoir
-      # verifier le fichier. On reprend le fichier de « package », on y
-      # ajoute la ligne du Flatpak, et on le republie avec le paquet.
-      - uses: actions/download-artifact@v8
+      - uses: actions/upload-artifact@v7
         with:
-          name: packages
-          path: packages
+          name: release-flatpak
+          path: bootcade-${{ needs.version.outputs.tag }}-x86_64.flatpak
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
 
-      - name: Add the bundle to SHA256SUMS
-        run: |
-          cp packages/SHA256SUMS SHA256SUMS
-          sha256sum "bootcade-${{ needs.version.outputs.tag }}-x86_64.flatpak" >> SHA256SUMS
-          cat SHA256SUMS
-
-      - name: Attach the bundle to the release
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: ${{ needs.version.outputs.tag }}
-          overwrite_files: true
-          files: |
-            bootcade-${{ needs.version.outputs.tag }}-x86_64.flatpak
-            SHA256SUMS
-
-  # Le port Windows : un dossier portable zippe, construit en MSYS2 UCRT64 (comme windows.yml, qui ne
-  # publie rien). Apres le Flatpak, parce que tous deux republient SHA256SUMS : deux jobs en meme temps
-  # s'ecraseraient la ligne l'un de l'autre. Le Flatpak peut echouer sans retenir celui-ci.
+  # Le port Windows : un dossier portable zippe, construit en MSYS2 UCRT64 (comme windows.yml).
   windows:
-    needs: [version, package, flatpak]
-    if: ${{ always() && needs.package.result == 'success' }}
+    needs: version
     runs-on: windows-latest
+    timeout-minutes: 40
     defaults:
       run:
         shell: msys2 {0}
@@ -336,22 +315,40 @@ jobs:
           echo "zip=dist-windows/$NAME.zip" >> "$GITHUB_OUTPUT"
           echo "name=$NAME.zip" >> "$GITHUB_OUTPUT"
 
-      # SHA256SUMS de la release (AppImage, deb, tar.gz, et le Flatpak s'il a reussi) + la ligne du zip.
-      - name: Add the zip to SHA256SUMS
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download "${{ needs.version.outputs.tag }}" --repo "${{ github.repository }}" \
-            --pattern SHA256SUMS --output SHA256SUMS --clobber
-          ( cd dist-windows && sha256sum "${{ steps.zip.outputs.name }}" ) >> SHA256SUMS
-          cat SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-windows
+          path: ${{ steps.zip.outputs.zip }}
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
 
-      - name: Attach the zip to the release
+  # Un seul job ecrit dans la release. Les paquets Linux sont indispensables ; le
+  # Flatpak ou Windows peuvent manquer sans retenir les autres. Relancer un job en
+  # echec relance aussi celui-ci, qui complete alors la release.
+  publish:
+    needs: [version, package, flatpak, windows]
+    if: ${{ !cancelled() && needs.package.result == 'success' }}
+    runs-on: ubuntu-24.04
+    steps:
+      # Pas le tag : reconstruire une ancienne version doit marcher aussi, et son
+      # commit n'a pas ce script.
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: release
+
+      - name: Complete SHA256SUMS
+        run: ./.github/scripts/release-checksums.sh release
+
+      - name: Publish the release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.version.outputs.tag }}
+          draft: false
+          generate_release_notes: true
           overwrite_files: true
-          files: |
-            ${{ steps.zip.outputs.zip }}
-            SHA256SUMS
+          files: release/*
