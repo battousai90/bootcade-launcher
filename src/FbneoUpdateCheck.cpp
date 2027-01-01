@@ -7,6 +7,7 @@
 #include <nlohmann/json.hpp>
 #include <ctime>
 #include <cctype>
+#include <sstream>
 
 namespace FbneoUpdateCheck {
 namespace {
@@ -20,33 +21,42 @@ size_t write_to_string(char* ptr, size_t size, size_t nmemb, void* userdata) {
 } // namespace
 
 namespace {
-Result fetch_release(const char* url) {
-    Result r;
 
-    CURL* curl = curl_easy_init();
-    if (!curl) { r.error = "curl_easy_init failed"; return r; }
-
+struct Answer {
+    CURLcode    rc = CURLE_FAILED_INIT;
+    long        status = 0;
     std::string body;
-    struct curl_slist* headers = nullptr;
-    headers = curl_slist_append(headers, "Accept: application/vnd.github+json");
-    headers = curl_slist_append(headers, "User-Agent: bootcade");
+    std::string url;      // adresse finale, redirections suivies
+};
 
-    curl_easy_setopt(curl, CURLOPT_URL, url);
+// `api` : l'API de GitHub veut son en-tete Accept ; un fichier n'en a pas besoin.
+Answer get(const std::string& url, bool api, bool body = true) {
+    Answer a;
+    CURL* curl = curl_easy_init();
+    if (!curl) return a;
+    struct curl_slist* headers = nullptr;
+    if (api) headers = curl_slist_append(headers, "Accept: application/vnd.github+json");
+    headers = curl_slist_append(headers, "User-Agent: bootcade");
+    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_to_string);
-    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &body);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &a.body);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 10L);
-
-    CURLcode res = curl_easy_perform(curl);
-    long status = 0;
-    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+    if (!body) curl_easy_setopt(curl, CURLOPT_NOBODY, 1L);
+    a.rc = curl_easy_perform(curl);
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &a.status);
+    const char* final_url = nullptr;
+    curl_easy_getinfo(curl, CURLINFO_EFFECTIVE_URL, &final_url);
+    if (final_url) a.url = final_url;
     curl_slist_free_all(headers);
     curl_easy_cleanup(curl);
+    return a;
+}
 
-    if (res != CURLE_OK) { r.error = curl_easy_strerror(res); return r; }
-    if (status != 200)   { r.error = "HTTP " + std::to_string(status); return r; }
-
+// Une reponse de l'API, ou le fichier de version : memes champs.
+Result parse_release(const std::string& body) {
+    Result r;
     try {
         auto j = nlohmann::json::parse(body);
         r.sha          = j.value("target_commitish", "");
@@ -72,11 +82,64 @@ Result fetch_release(const char* url) {
     }
     return r;
 }
+
+Result fetch_release(const std::string& url) {
+    const Answer a = get(url, true);
+    Result r;
+    if (a.rc != CURLE_OK) { r.error = curl_easy_strerror(a.rc); return r; }
+    if (a.status != 200) {
+        r.error = "HTTP " + std::to_string(a.status);
+        // 60 requetes par heure et par adresse IP, sans compte.
+        r.limited = a.status == 403 || a.status == 429;
+        return r;
+    }
+    return parse_release(a.body);
+}
 } // namespace
+
+Result fetch_build(const std::string& file_url, const std::string& api_url) {
+    const Answer a = get(file_url, false);
+    if (a.rc == CURLE_OK && a.status == 200) {
+        Result r = parse_release(a.body);
+        if (r.ok && !r.sha.empty() && !r.assets.empty()) return r;
+    }
+    return fetch_release(api_url);
+}
+
+Result fetch_packages(const std::string& releases_url, const std::string& api_url) {
+    // /releases/latest renvoie vers /releases/tag/<tag>.
+    const Answer page = get(releases_url + "/latest", false, false);
+    const std::string key = "/releases/tag/";
+    const size_t at = page.url.find(key);
+    if (page.rc == CURLE_OK && page.status == 200 && at != std::string::npos) {
+        Result r;
+        r.tag = page.url.substr(at + key.size());
+        const std::string base = releases_url + "/download/" + r.tag + "/";
+        const Answer sums = get(base + "SHA256SUMS", false);
+        if (sums.rc == CURLE_OK && sums.status == 200) {
+            std::istringstream lines(sums.body);
+            std::string line;
+            while (std::getline(lines, line)) {
+                std::istringstream words(line);
+                std::string hash, file;
+                words >> hash >> file;
+                if (!file.empty() && file[0] == '*') file.erase(0, 1);   // mode binaire
+                if (hash.size() == 64 && !file.empty()) r.assets.push_back({file, base + file, hash});
+            }
+        }
+        if (!r.tag.empty() && !r.assets.empty()) {
+            r.ok = true;
+            return r;
+        }
+    }
+    return fetch_release(api_url);
+}
 
 Result fetch_latest() {
     // La version choisie dans Reglages > Emulateur : Bootcade ou officielle.
-    return fetch_release(FbneoChannel::releases_url().c_str());
+    // L'officielle ne publie pas de fichier de version : l'API seulement.
+    if (FbneoChannel::official()) return fetch_release(FbneoChannel::releases_url());
+    return fetch_build(version_url(), FbneoChannel::releases_url());
 }
 
 std::string asset_name() {
@@ -91,6 +154,11 @@ std::string asset_name() {
 
 std::string download_url() {
     return "https://github.com/battousai90/FBNeo/releases/download/latest/" + asset_name();
+}
+
+std::string version_url() {
+    std::string url = download_url();
+    return url.replace(url.size() - 4, 4, ".json");   // le zip de ce systeme, en .json
 }
 
 std::string executable_name() {
@@ -109,7 +177,8 @@ bool has_platform_asset(const Result& release) {
 }
 
 Result fetch_launcher_latest() {
-    return fetch_release("https://api.github.com/repos/battousai90/bootcade-launcher/releases/latest");
+    return fetch_packages("https://github.com/battousai90/bootcade-launcher/releases",
+                          "https://api.github.com/repos/battousai90/bootcade-launcher/releases/latest");
 }
 
 std::string upstream_commit(const Result& release) {

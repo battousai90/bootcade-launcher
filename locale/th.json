@@ -1010,6 +1010,7 @@
   "Additional command line arguments": "อาร์กิวเมนต์บรรทัดคำสั่งเพิ่มเติม",
   "Extra arguments added to every game launch.": "อาร์กิวเมนต์เพิ่มเติมที่ใส่ทุกครั้งที่เปิดเกม",
   "Could not reach the release server.": "ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์เผยแพร่",
+  "GitHub limits version checks from this connection. Try again within the hour.": "GitHub จำกัดการตรวจสอบเวอร์ชันจากการเชื่อมต่อนี้ โปรดลองอีกครั้งภายในหนึ่งชั่วโมง",
   "No baseline recorded: download through Bootcade to track updates.": "ไม่มีข้อมูลอ้างอิง: ดาวน์โหลดผ่าน Bootcade เพื่อติดตามการอัปเดต",
   "A new FinalBurn Neo build is available.": "มีบิลด์ใหม่ของ FinalBurn Neo",
   "FinalBurn Neo is up to date.": "FinalBurn Neo เป็นเวอร์ชันล่าสุดแล้ว",

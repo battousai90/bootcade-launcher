@@ -1010,6 +1010,7 @@
   "Additional command line arguments": "追加のコマンドライン引数",
   "Extra arguments added to every game launch.": "すべてのゲーム起動時に追加される引数。",
   "Could not reach the release server.": "リリースサーバーに接続できませんでした。",
+  "GitHub limits version checks from this connection. Try again within the hour.": "この接続からのバージョン確認は GitHub により制限されています。1時間以内にもう一度お試しください。",
   "No baseline recorded: download through Bootcade to track updates.": "基準が記録されていません: 更新を追跡するには Bootcade 経由でダウンロードしてください。",
   "A new FinalBurn Neo build is available.": "FinalBurn Neo の新しいビルドが利用可能です。",
   "FinalBurn Neo is up to date.": "FinalBurn Neo は最新版です。",

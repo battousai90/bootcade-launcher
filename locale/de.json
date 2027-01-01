@@ -1010,6 +1010,7 @@
   "Additional command line arguments": "Zusätzliche Befehlszeilenargumente",
   "Extra arguments added to every game launch.": "Zusätzliche Argumente bei jedem Spielstart.",
   "Could not reach the release server.": "Release-Server nicht erreichbar.",
+  "GitHub limits version checks from this connection. Try again within the hour.": "GitHub begrenzt die Versionsprüfungen über diese Verbindung. Versuche es innerhalb einer Stunde erneut.",
   "No baseline recorded: download through Bootcade to track updates.": "Keine Referenz gespeichert: Laden Sie über Bootcade herunter, um Updates zu verfolgen.",
   "A new FinalBurn Neo build is available.": "Ein neuer FinalBurn-Neo-Build ist verfügbar.",
   "FinalBurn Neo is up to date.": "FinalBurn Neo ist auf dem neuesten Stand.",
